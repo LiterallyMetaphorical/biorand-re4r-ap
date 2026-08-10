@@ -21,10 +21,12 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
         public bool Beta { get; }
         public int PakVersion => Version + 1;
         public RandomizerInput Input { get; }
+        public string? RawConfigurationJson { get; }
         public IProgressReporter Reporter { get; }
         public FileRepository FileRepository => _fileRepository;
         public DynamicData DynamicData { get; }
         public Campaign Campaign { get; private set; }
+        public ApManifestConfiguration ApManifestConfiguration { get; }
 
         public AreaService AreaService => GetService<AreaService>();
         public ValuableDistributor ValuableDistributor => GetService<ValuableDistributor>();
@@ -33,13 +35,15 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
         public GimmickService GimmickService => GetService<GimmickService>();
         public FlagService FlagService => GetService<FlagService>();
 
-        public ChainsawRandomizer(RandomizerInput input, string inputGamePath, bool beta, IProgressReporter reporter)
+        public ChainsawRandomizer(RandomizerInput input, string inputGamePath, bool beta, IProgressReporter reporter, string? rawConfigurationJson = null)
         {
             Input = input;
+            RawConfigurationJson = rawConfigurationJson;
             _inputGamePath = inputGamePath;
             Beta = beta;
             Reporter = reporter;
             DynamicData = new DynamicData(download: beta && Input.Configuration.GetValueOrDefault<bool>("debug-download-data"));
+            ApManifestConfiguration = ApManifestConfiguration.FromJson(rawConfigurationJson);
         }
 
         public void Dispose()
@@ -67,7 +71,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
             RandomizerOutput? result = null;
             Reporter.RunTask("Building mod", () =>
             {
-                var output = new ChainsawRandomizerOutput(input, _fileRepository.GetOutputPakFile(), _logFiles, PakVersion);
+                var output = new ChainsawRandomizerOutput(input, _fileRepository.GetOutputPakFile(), _logFiles, PakVersion, RawConfigurationJson);
                 result = new RandomizerOutput(
                     [
                         new RandomizerOutputAsset(
@@ -155,6 +159,14 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
         private void ApplySupplement()
         {
             FileRepository.ApplyOverlay(EmbeddedData.GetFile("supplement.zip"));
+
+            // In AP mode, other players' items are physically the SW Blast Crossbow
+            // placeholder (wp6102), so reskin that weapon's model as the Archipelago
+            // logo. Cosmetic file overrides only - item ids/placements untouched.
+            if (ApManifestConfiguration.Enabled)
+            {
+                FileRepository.ApplyOverlay(EmbeddedData.GetFile("ap_placeholder_model.zip"));
+            }
         }
 
         private void IterateModifiers(Action<string, Modifier> action)

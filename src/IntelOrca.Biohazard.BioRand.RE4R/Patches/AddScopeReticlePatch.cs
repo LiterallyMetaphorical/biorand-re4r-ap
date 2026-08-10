@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 
 namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
 {
@@ -6,6 +6,12 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
     {
         public void Apply()
         {
+            // Player-visible option (UI addition); default ON preserves the
+            // long-standing always-applied behavior. Part of the 2026-07-29
+            // sweep giving every built-in patch a switch (AP_MODE_PATCHES_AUDIT.md).
+            if (!context.ExportingMod && !context.GetConfigOption("add-scope-reticle", true))
+                return;
+
             var path = "natives/stm/_chainsaw/ui/ui2000/gui/cs_ui2040.gui.540034";
             var data = context.GetFile(path);
             if (data == null)

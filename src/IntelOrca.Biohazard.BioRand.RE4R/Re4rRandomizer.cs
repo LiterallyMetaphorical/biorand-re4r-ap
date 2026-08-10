@@ -13,7 +13,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
         public static string BuildVersion => ChainsawRandomizerFactory.Default.GitHash;
         public RandomizerConfigurationDefinition ConfigurationDefinition => Re4rRandomizerConfigurationDefinition.Create(_default, beta);
 
-        public RandomizerOutput Randomize(RandomizerInput input)
+        public RandomizerOutput Randomize(RandomizerInput input, string? rawConfigurationJson = null)
         {
             // We swap to invariant culture so , is decimal point
             var backupCulture = Thread.CurrentThread.CurrentCulture;
@@ -22,7 +22,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
             Thread.CurrentThread.CurrentUICulture = CultureInfo.InvariantCulture;
             try
             {
-                using var randomizer = new ChainsawRandomizer(input, inputGamePath, beta, reporter);
+                using var randomizer = new ChainsawRandomizer(input, inputGamePath, beta, reporter, rawConfigurationJson);
                 return randomizer.Randomize();
             }
             finally

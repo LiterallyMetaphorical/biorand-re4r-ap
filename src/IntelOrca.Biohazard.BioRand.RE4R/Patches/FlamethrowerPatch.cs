@@ -45,6 +45,12 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
 
         public void Apply()
         {
+            // Player-visible option (adds a whole weapon + shop stock); default ON preserves the
+            // long-standing always-applied behavior. Part of the 2026-07-29
+            // sweep giving every built-in patch a switch (AP_MODE_PATCHES_AUDIT.md).
+            if (!FileRepository.ExportingMod && !FileRepository.GetConfigOption("flamethrower", true))
+                return;
+
             AddMedia();
             UpdateStrings();
             AddFlamethrower();

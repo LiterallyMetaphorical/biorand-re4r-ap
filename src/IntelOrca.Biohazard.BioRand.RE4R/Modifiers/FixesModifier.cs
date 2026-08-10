@@ -16,15 +16,30 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             // Once
             SetBuyHoldTime(randomizer, logger);
 
+            // MODE 1 ONLY (apMode && !random-items) keeps the essential engine/crash fixes below
+            // but skips the three unconditional QOL *gameplay* changes that would make the world
+            // differ from vanilla beyond the AP item placements: the 50% random first-bear-trap
+            // reposition, the factory-door slowdown, and the 7-minute jet-ski timer. None have any
+            // Archipelago-logic bearing, so modes 2/3 - which ARE genuinely BioRand-randomized -
+            // now get them. See AP_MODE_MODE1_AUDIT.md.
+            var apMode = randomizer.ApManifestConfiguration.Enabled &&
+                !randomizer.GetConfigOption<bool>("random-items");
+
             if (randomizer.Campaign == Campaign.Leon)
             {
-                RandomizeFirstBearTrap(randomizer, logger);
-                SlowDownFactoryDoor(randomizer, logger);
+                if (!apMode)
+                {
+                    RandomizeFirstBearTrap(randomizer, logger);
+                    SlowDownFactoryDoor(randomizer, logger);
+                }
                 if (randomizer.GetConfigOption<bool>("random-enemies"))
                 {
                     ImproveKnightyKnightKnightRoom(randomizer, logger);
                 }
-                IncreaseJetSkiTimer(randomizer, logger);
+                if (!apMode)
+                {
+                    IncreaseJetSkiTimer(randomizer, logger);
+                }
                 FixCharmDescriptions(randomizer, logger);
             }
             else

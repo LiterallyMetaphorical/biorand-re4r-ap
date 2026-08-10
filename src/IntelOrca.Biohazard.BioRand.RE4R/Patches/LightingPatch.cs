@@ -9,6 +9,12 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
     {
         public void Apply()
         {
+            // Player-visible option (chapter-variant lighting fix); default ON preserves the
+            // long-standing always-applied behavior. Part of the 2026-07-29
+            // sweep giving every built-in patch a switch (AP_MODE_PATCHES_AUDIT.md).
+            if (!context.ExportingMod && !context.GetConfigOption("lighting-fix", true))
+                return;
+
             CopyLighting(44_100, "1_2", "1_1");
             CopyLighting(44_101, "1_2", "1_1");
             CopyLighting(44_110, "1_2", "1_1");

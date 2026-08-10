@@ -18,6 +18,11 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Commands
 
             [CommandOption("--full")]
             public bool Full { get; init; }
+
+            // AP fork: full harvest is the DEFAULT (see note above MiniPatterns).
+            // --mini restores the old minimal harvest for callers that opt in.
+            [CommandOption("--mini")]
+            public bool Mini { get; init; }
         }
 
         public override ValidationResult Validate(CommandContext context, Settings settings)
@@ -35,7 +40,14 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Commands
 
         public override Task<int> ExecuteAsync(CommandContext context, Settings settings)
         {
-            var patternList = settings.Full ? FullPatterns : MiniPatterns;
+            // AP fork (2026-07-12): FULL is now the default. The mini list kept
+            // missing files that newer patches read (EnableEarlyCabinPatch's
+            // lights scene, MontagePatch's costume userdata, ...), which
+            // crashed generation with "Unable to find/read ..." on player
+            // machines. A full harvest (~75k files, ~850 MB, ~1 min) makes the
+            // whole missing-file class impossible, including for the frozen
+            // pre-redesign launcher build that calls plain "setup".
+            var patternList = settings.Mini && !settings.Full ? MiniPatterns : FullPatterns;
             var gamePath = settings.InputPath!;
             var pak = new RePakCollection(gamePath);
 
@@ -94,40 +106,60 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Commands
             @"natives/stm/.*\.uvar\.3"
         ];
 
+        // NOTE (AP fork, 2026-07-12): this list must cover every pak path the
+        // patch/randomizer code reads via IPatchContext.GetFile & co. An audit
+        // of literal natives/ paths in the code found 125 paths the previous
+        // list missed (first casualty: EnableEarlyCabinPatch's lights scene ->
+        // "Unable to find lights scene" crash during generation). The families
+        // below are a superset of every audited read. Re-run that audit when
+        // rebasing on upstream.
         private static readonly ImmutableArray<string> MiniPatterns = [
+            "natives/stm/_anotherorder/appsystem/catalog/.*",
             "natives/stm/_anotherorder/appsystem/character/[0-9a-z]+/userdata/[0-9a-z_]+\\.user\\.2",
             "natives/stm/_anotherorder/appsystem/inventory/inventorycatalog/.*",
             "natives/stm/_anotherorder/appsystem/navigation/.*",
+            "natives/stm/_anotherorder/appsystem/shell/.*",
             "natives/stm/_anotherorder/appsystem/ui/.*",
             "natives/stm/_anotherorder/appsystem/weapon/.*",
             "natives/stm/_anotherorder/appsystem/weaponcustom/.*",
             "natives/stm/_anotherorder/environment/scene/gimmick/.*",
             "natives/stm/_anotherorder/leveldesign/chapter/.*",
             "natives/stm/_anotherorder/leveldesign/location/.*",
-            "natives/stm/_anotherorder/message/mes_main_item/.*",
-            "natives/stm/_anotherorder/message/mes_main_sys/.*",
+            "natives/stm/_anotherorder/message/.*\\.msg\\.22",
+            "natives/stm/_anotherorder/sound/scene/.*\\.scn\\.20",
             "natives/stm/_authoring/appsystem/globalvariables/.*",
-            "natives/stm/_chainsaw/appsystem/catalog/dlc/dlc_110[12]/.*",
-            "natives/stm/_chainsaw/appsystem/catalog/dlc/dlc_140[12]/.*",
+            "natives/stm/_chainsaw/appsystem/catalog/.*",
+            "natives/stm/_chainsaw/appsystem/character/[0-9a-z]+/motionfsm/.*\\.motfsm2\\.43",
             "natives/stm/_chainsaw/appsystem/character/[0-9a-z]+/userdata/[0-9a-z_]+\\.user\\.2",
+            "natives/stm/_chainsaw/appsystem/character/userdata/.*\\.user\\.2",
+            "natives/stm/_chainsaw/appsystem/gimmick/details/.*",
             "natives/stm/_chainsaw/appsystem/inventory/inventorycatalog/.*",
             "natives/stm/_chainsaw/appsystem/navigation/.*",
             "natives/stm/_chainsaw/appsystem/prefab/gui/.*",
-            "natives/stm/_chainsaw/appsystem/shell/bullet/.*",
+            "natives/stm/_chainsaw/appsystem/prefab/weapon/.*\\.pfb\\.17",
+            "natives/stm/_chainsaw/appsystem/shell/.*",
             "natives/stm/_chainsaw/appsystem/ui/.*",
             "natives/stm/_chainsaw/appsystem/weapon/.*",
             "natives/stm/_chainsaw/appsystem/weaponcustom/.*",
             "natives/stm/_chainsaw/environment/scene/gimmick/.*",
+            "natives/stm/_chainsaw/environment/scene/light/.*\\.scn\\.20",
+            "natives/stm/_chainsaw/event/resource/chapterchange/.*",
             "natives/stm/_chainsaw/leveldesign/chapter/.*",
+            "natives/stm/_chainsaw/leveldesign/initialsettings/.*",
             "natives/stm/_chainsaw/leveldesign/location/.*",
             "natives/stm/_chainsaw/leveldesign/scenario/.*",
-            "natives/stm/_chainsaw/message/dlc/ch_mes_dlc_110[12]\\.msg\\.22",
-            "natives/stm/_chainsaw/message/mes_main_charm/.*",
-            "natives/stm/_chainsaw/message/mes_main_item/.*",
-            "natives/stm/_chainsaw/message/mes_main_sys/.*",
+            "natives/stm/_chainsaw/message/.*\\.msg\\.22",
             "natives/stm/_chainsaw/sound/resource/trigger/weapon/.*\\.user\\.2",
+            "natives/stm/_chainsaw/sound/scene/.*\\.scn\\.20",
+            "natives/stm/_chainsaw/ui/.*\\.gui\\.540034",
             "natives/stm/_chainsaw/vfx/provider/epv_character/.*\\.pfb\\.17",
             "natives/stm/_chainsaw/vfx/provider/epv_weapon/.*\\.pfb\\.17",
+            "natives/stm/_mercenaries/appsystem/character/[0-9a-z]+/userdata/.*\\.user\\.2",
+            "natives/stm/_mercenaries/appsystem/shell/.*",
+            "natives/stm/_mercenaries/appsystem/ui/.*",
+            "natives/stm/_mercenaries/appsystem/weapon/.*",
+            "natives/stm/_mercenaries/appsystem/weaponcustom/.*",
+            "natives/stm/_mercenaries/message/.*\\.msg\\.22",
         ];
     }
 }

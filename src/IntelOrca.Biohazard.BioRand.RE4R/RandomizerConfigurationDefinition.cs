@@ -126,6 +126,203 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
                 Type = "switch",
                 Default = true
             });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"del-orca",
+                Label = "Del Orca",
+                Description = "Replaces Del Lago with an orca for the lake fight. Purely cosmetic. Previously this community patch was always on without asking; now it is your call.",
+                Type = "switch",
+                Default = false
+            });
+            // Built-in patches sweep (2026-07-29, AP_MODE_PATCHES_AUDIT.md): every
+            // formerly always-applied patch is a visible switch now. Defaults stay
+            // ON so nothing changes unless the player decides. Items whose removal
+            // can break randomized seeds say so in their description.
+            group = page.CreateGroup("Built-in Patches");
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"early-upgrades",
+                Label = "Early Shop Upgrades",
+                Description = "Exclusive weapon upgrades can be purchased from the first chapters instead of unlocking over the campaign.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"flamethrower",
+                Label = "Flamethrower Weapon",
+                Description = "Adds BioRand's custom flamethrower and its fuel to the merchant's stock.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"laser-sight-combos",
+                Label = "Extra Laser Sight Combos",
+                Description = "The laser sight can be fitted to the Red9, Blacktail, and Matilda.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"corpse-disposal",
+                Label = "Universal Corpse Disposal",
+                Description = "Every enemy corpse can be used with the corpse disposal mechanic.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"early-cabin-door",
+                Label = "Unlocked Cabin Door",
+                Description = "Removes the lock on the cabin's iron door so the area opens earlier than vanilla.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"add-scope-reticle",
+                Label = "Scope Reticle",
+                Description = "Shows a reticle while a scope is attached.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"armadura-bridges",
+                Label = "Armadura Bridge Crossing",
+                Description = "Lets Armadura cross suspension bridges. Mostly matters with randomized enemies.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"biorand-title",
+                Label = "BioRand Title Branding",
+                Description = "Shows BioRand branding on the title screen.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"chicago-size",
+                Label = "Chicago Typewriter Size",
+                Description = "Adjusts the Chicago Typewriter's item definition.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"disable-case-open",
+                Label = "Skip Auto Case Open",
+                Description = "Removes the automatic attache case opening trigger at the start of the game.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"disable-start-inhibitor",
+                Label = "Disable Start Inhibitor",
+                Description = "Removes a start-of-game input inhibitor.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"lake-heads",
+                Label = "Quick Statue Heads",
+                Description = "Statue heads can be placed without inspecting the wall first.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"krauser-drops",
+                Label = "Krauser Item Drops",
+                Description = "Allows Krauser to drop items. Turning this off can strand randomized drops.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"montage-costumes",
+                Label = "Costume Montages",
+                Description = "Copies animation data used for costume variety. Turning this off can break randomized costumes.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"novis-navigation-fix",
+                Label = "Novistador Navigation Fix",
+                Description = "Fixes Novistador pathing across areas. Leave on.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"lighting-fix",
+                Label = "Factory Lighting Fix",
+                Description = "Copies lighting between chapter variants of the factory scenes. Leave on.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"garrador-room-fix",
+                Label = "Garrador Room Fix",
+                Description = "Fixes enemy spawn timing in the Separate Ways Garrador room. Leave on.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"enemy-collider-fix",
+                Label = "Enemy Collider Fix",
+                Description = "Collider correction for a boss character. Leave on.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"force-ng-merchant",
+                Label = "Force NG Merchant",
+                Description = "Forces the New Game merchant state. Turning this off can desync shop stock in randomized games.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"missing-enemies",
+                Label = "Extended Enemy Catalog",
+                Description = "Registers extra characters in spawn catalogs. Turning this off can break randomized enemies.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"craft-window",
+                Label = "Craft Menu Models",
+                Description = "Item models in the crafting window for randomized recipes. Leave on.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"additional-weapons",
+                Label = "Additional Weapons Support",
+                Description = "Registers extra weapon definitions randomized items may use. Turning this off can break item randomization.",
+                Type = "switch",
+                Default = true
+            });
+            group.Items.Add(new GroupItem()
+            {
+                Id = $"skip-first-cabin-door",
+                Label = "Cabin Door Replacement",
+                Description = "Replaces the first cabin door for randomizer routing. Leave on.",
+                Type = "switch",
+                Default = true
+            });
             group = page.CreateGroup("");
             group.Items.Add(new GroupItem()
             {
@@ -170,13 +367,13 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
             group.Items.Add(new GroupItem()
             {
                 Id = "gimmicks-traps",
-                Label = "Traps",
-                Description = "The amount of bear traps, and trip wires in the randomizer. Random events override any nearby traps.",
+                Label = "Bear Traps and Trip Wires",
+                Description = "The amount of bear traps, and trip wires in the randomizer. Random events override any nearby traps. Off by default: added traps read as unfair rather than fun.",
                 Type = "percent",
                 Min = 0,
                 Max = 1,
                 Step = 0.01,
-                Default = 0.10
+                Default = 0
             });
             group.Items.Add(new GroupItem()
             {
@@ -1024,8 +1221,8 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
             group.Items.Add(new GroupItem()
             {
                 Id = $"enemy-scale-probability",
-                Label = "Unusual scale probability",
-                Description = "The percentage of enemies that are an unusual size.",
+                Label = "Unusual Enemy Size Chance",
+                Description = "The percentage of enemies that are an unusual size (giant or tiny). Set to 0% to keep every enemy its normal size.",
                 Type = "percent",
                 Min = 0.0,
                 Max = 1,

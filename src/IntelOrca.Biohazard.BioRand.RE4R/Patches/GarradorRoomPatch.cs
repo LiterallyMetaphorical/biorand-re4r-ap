@@ -10,6 +10,12 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
     {
         public void Apply()
         {
+            // Player-visible option (SW spawn timing fix); default ON preserves the
+            // long-standing always-applied behavior. Part of the 2026-07-29
+            // sweep giving every built-in patch a switch (AP_MODE_PATCHES_AUDIT.md).
+            if (!context.ExportingMod && !context.GetConfigOption("garrador-room-fix", true))
+                return;
+
             context.ModifyScnFile("natives/stm/_anotherorder/leveldesign/location/loc55/level_loc55.scn.20", scene =>
             {
                 // Spawn enemies when doors shut, otherwise enemies (originally garradors)

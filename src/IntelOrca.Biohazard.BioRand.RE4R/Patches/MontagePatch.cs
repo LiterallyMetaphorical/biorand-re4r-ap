@@ -9,6 +9,12 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
     {
         public void Apply()
         {
+            // Player-visible option (costume animation copies); default ON preserves the
+            // long-standing always-applied behavior. Part of the 2026-07-29
+            // sweep giving every built-in patch a switch (AP_MODE_PATCHES_AUDIT.md).
+            if (!context.ExportingMod && !context.GetConfigOption("montage-costumes", true))
+                return;
+
             var operations = context.DynamicData
                 .GetCsv<MontageCopy>(DynamicDataName.Costumes)
                 .Where(x => !string.IsNullOrEmpty(x.Key))

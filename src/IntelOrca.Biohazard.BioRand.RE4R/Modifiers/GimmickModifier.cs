@@ -42,6 +42,31 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
 
         public override void Apply(ChainsawRandomizer randomizer, RandomizerLogger logger)
         {
+            // AP mode: this modifier used to be skipped WHOLESALE, which was correct for mode 1
+            // (vanilla-except-checks) but starved modes 2/3 of BioRand's world flavour. It is now
+            // split by what each operation can actually break.
+            //
+            // apMode && !randomItems == mode 1 (AP placements over an otherwise vanilla world):
+            //   skip everything, exactly as before.
+            // apMode && randomItems == modes 2/3 (BioRand is genuinely randomizing):
+            //   run everything EXCEPT the door/shutter locks (see apLockAddingBanned below).
+            //
+            // WHY LOCKS STAY BANNED IN AP MODE - do not "fix" this by removing the guard:
+            // LockDoor/LockShutter CREATE a lock component that vanilla does not have
+            // (repo.Create(lockComponentName).Set("Enabled", true)), keyed to lock/unlock flags in
+            // BioRand's own placement data. Standalone BioRand is safe because its item randomizer
+            // never relocates key items (CanChangeItem / preserve tags), so keys stay vanilla-placed
+            // and match the lock design. Archipelago DELIBERATELY shuffles the milestone keys, and
+            // its logic (ArchipelagoRE4R/rules.py) models VANILLA progression with zero knowledge of
+            // these added locks - so an added lock whose key AP placed behind it is a softlock.
+            // Re-enabling them needs rules.py to model BioRand's locks first.
+            var apMode = randomizer.ApManifestConfiguration.Enabled;
+            var randomItems = randomizer.GetConfigOption<bool>("random-items");
+            if (apMode && !randomItems)
+                return;
+
+            var apLockAddingBanned = apMode;
+
             var explodingContainerProbability = randomizer.GetConfigOption<double>("gimmicks-exploding-containers");
 
             var rng = randomizer.GetRng("modifier/gimmick");
@@ -103,10 +128,14 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
 
                     case GimmickKinds.Door:
                     case GimmickKinds.BigDoor:
-                        LockDoor(g);
+                        // Adds a lock vanilla does not have; AP's logic cannot see it. See
+                        // apLockAddingBanned above.
+                        if (!apLockAddingBanned)
+                            LockDoor(g);
                         break;
                     case GimmickKinds.FallShutter:
-                        LockShutter(g);
+                        if (!apLockAddingBanned)
+                            LockShutter(g);
                         break;
                 }
             }

@@ -57,6 +57,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Commands
 
             var randomizer = new Re4rRandomizer(settings.InputPath ?? "", true, reporter);
             RandomizerInput input;
+            string? rawConfigJson = null;
             if (settings.Url is string url)
             {
                 input = await FromUrl(new Uri(url));
@@ -69,13 +70,13 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Commands
                 };
                 if (!string.IsNullOrEmpty(settings.ConfigPath))
                 {
-                    var configJson = File.ReadAllText(settings.ConfigPath);
-                    input.Configuration = RandomizerConfiguration.FromJson(configJson);
+                    rawConfigJson = File.ReadAllText(settings.ConfigPath);
+                    input.Configuration = RandomizerConfiguration.FromJson(rawConfigJson);
                 }
             }
 
             AnsiConsole.MarkupLine($"Generating seed {input.Seed}...");
-            var output = randomizer.Randomize(input);
+            var output = randomizer.Randomize(input, rawConfigJson);
 
             foreach (var asset in output.Assets)
             {
@@ -83,7 +84,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Commands
             }
 
             // Find pak file
-            var pakFile = GetPakFile(output.Assets.First(x => x.Key == "1-patch").Data);
+            var (pakFileName, pakFile) = GetPakFile(output.Assets.First(x => x.Key == "1-patch").Data);
             var zipFile = output.Assets.First(x => x.Key == "2-fluffy").Data;
 
             reporter.RunTask($"Extracting log files", () =>
@@ -116,18 +117,14 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Commands
             }
             else
             {
+                // RE Engine does not load loose natives/ files from disk; the
+                // patch only takes effect as a numbered pak next to
+                // re_chunk_000.pak. Directory output therefore delivers the
+                // canonically named pak, not extracted natives.
                 reporter.RunTask($"Writing {outputPath}", () =>
                 {
-                    using var zip = new ZipArchive(new MemoryStream(zipFile));
-                    foreach (var entry in zip.Entries)
-                    {
-                        if (!entry.FullName.StartsWith("natives/", StringComparison.OrdinalIgnoreCase))
-                            continue;
-
-                        var destinationPath = Path.Combine(outputPath, entry.FullName);
-                        Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
-                        entry.ExtractToFile(destinationPath, overwrite: true);
-                    }
+                    Directory.CreateDirectory(outputPath);
+                    pakFile.WriteToFile(Path.Combine(outputPath, pakFileName));
                 });
             }
             return 0;
@@ -169,13 +166,13 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Commands
             }
         }
 
-        private static byte[] GetPakFile(byte[] zip)
+        private static (string FileName, byte[] Data) GetPakFile(byte[] zip)
         {
             var archive = new ZipArchive(new MemoryStream(zip));
             var entry = archive.Entries.First(x => x.FullName.EndsWith(".pak"));
             var output = new MemoryStream();
             entry.Open().CopyTo(output);
-            return output.ToArray();
+            return (entry.FullName, output.ToArray());
         }
 
         private static void KillRe4()

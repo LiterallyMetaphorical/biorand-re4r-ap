@@ -11,6 +11,14 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
     {
         public override void Apply(ChainsawRandomizer randomizer, RandomizerLogger logger)
         {
+            // In ap-mode with enemy randomization off (the default multiworld
+            // shape), place no extra enemies at all -- including the
+            // Always-tagged ones that ignore extra-enemy-amount. The patched
+            // world must differ from vanilla only by AP item placements.
+            if (randomizer.ApManifestConfiguration.Enabled &&
+                !randomizer.GetConfigOption<bool>("random-enemies"))
+                return;
+
             var extraEnemiesPercent = randomizer.GetConfigOption("extra-enemy-amount", 0.5);
             var extraEnemiesToPlace = GetExtraEnemiesToPlace(randomizer, extraEnemiesPercent)
                 .GroupBy(x => FindBestAreaForEnemy(randomizer, x)!)

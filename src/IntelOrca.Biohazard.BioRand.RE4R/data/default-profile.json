@@ -16,7 +16,7 @@
   "valuable-limit-charm": 12,
   "valuable-limit-weapons-per-class": 8,
   "extra-hiding-lockers": true,
-  "gimmicks-traps": 1,
+  "gimmicks-traps": 0,
   "gimmicks-exploding-containers": 0,
   "extra-merchants": true,
   "merchant-buy-hold-time": 0,

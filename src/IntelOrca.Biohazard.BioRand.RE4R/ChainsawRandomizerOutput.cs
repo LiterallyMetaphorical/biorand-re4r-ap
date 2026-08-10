@@ -14,13 +14,15 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
         public PakFileBuilder PakFile { get; }
         public Dictionary<string, string> LogFiles { get; }
         public int PakVersion { get; }
+        public string? RawConfigurationJson { get; }
 
-        internal ChainsawRandomizerOutput(RandomizerInput input, PakFileBuilder pakFile, Dictionary<string, string> logFiles, int pakVersion)
+        internal ChainsawRandomizerOutput(RandomizerInput input, PakFileBuilder pakFile, Dictionary<string, string> logFiles, int pakVersion, string? rawConfigurationJson = null)
         {
             Input = input;
             PakFile = pakFile;
             LogFiles = logFiles;
             PakVersion = pakVersion;
+            RawConfigurationJson = rawConfigurationJson;
         }
 
         public byte[] GetOutputZip()
@@ -54,7 +56,8 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
         private ZipFileBuilder BuildZipFile(string logPrefix = "")
         {
             var builder = new ZipFileBuilder();
-            builder.AddEntry($"{logPrefix}config.json", Encoding.UTF8.GetBytes(Input.Configuration.ToJson()));
+            var configJson = RawConfigurationJson ?? Input.Configuration?.ToJson() ?? "{}";
+            builder.AddEntry($"{logPrefix}config.json", Encoding.UTF8.GetBytes(configJson));
             foreach (var logFile in LogFiles)
             {
                 builder.AddEntry($"{logPrefix}{logFile.Key}", Encoding.UTF8.GetBytes(logFile.Value));

@@ -4,6 +4,8 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
+using System.Security.Cryptography;
+using System.Text;
 using chainsaw;
 using IntelOrca.Biohazard.BioRand.Graphing;
 using IntelOrca.Biohazard.BioRand.RE4R.Extensions;
@@ -16,20 +18,34 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
     {
         public override void Apply(ChainsawRandomizer randomizer, RandomizerLogger logger)
         {
+            var forcedEvents = randomizer.ApManifestConfiguration.ForcedEvents;
             if (!randomizer.GetConfigOption<bool>("random-events"))
+            {
+                // A forced set with random-events off means the patch pipeline
+                // is broken; ignoring the set here would be the silent
+                // divergence this whole mechanism exists to prevent.
+                if (forcedEvents != null)
+                    throw new RandomizerUserException("'ap-forced-events' requires 'random-events' to be enabled.");
                 return;
+            }
 
             if (!randomizer.GetConfigOption<bool>("random-enemies"))
                 throw new RandomizerUserException("Random enemies must be enabled for random events");
             if (!randomizer.GetConfigOption<bool>("random-items"))
                 throw new RandomizerUserException("Random items must be enabled for random events");
 
+            if (forcedEvents != null && randomizer.ApManifestConfiguration.EventDataHash != null)
+                VerifyEventDataHash(randomizer, randomizer.ApManifestConfiguration.EventDataHash);
+
             var piers = new List<PierPosition>();
 
             var eventTree = GetEventTree(randomizer);
             AddNoEvents(eventTree);
             randomizer.AddLogFile("events_all.mmd", DumpTree(eventTree));
-            eventTree.Choose(randomizer);
+            if (forcedEvents != null)
+                eventTree.ChooseForced(forcedEvents);
+            else
+                eventTree.Choose(randomizer);
             randomizer.AddLogFile("events_chosen.mmd", DumpTree(eventTree));
             ProcessEventNode(eventTree);
             UpdatePierData(randomizer, piers);
@@ -434,6 +450,41 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             });
         }
 
+        /// <summary>
+        /// Compare the event source CSVs this build actually loads against the
+        /// hash recorded when the multiworld was generated (the apworld's
+        /// build_event_tree.py, same file order, same name/NUL/bytes framing).
+        /// A mismatch means the forced event names may not mean what the
+        /// multiworld thinks they mean, so the patch fails loudly.
+        /// </summary>
+        private static void VerifyEventDataHash(ChainsawRandomizer randomizer, string expected)
+        {
+            var sources = new (string Name, DynamicDataName Data)[]
+            {
+                ("events.csv", DynamicDataName.Events),
+                ("items.csv", DynamicDataName.Items),
+                ("gimmicks.csv", DynamicDataName.Gimmicks),
+                ("enemies.csv", DynamicDataName.Enemies),
+            };
+            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            foreach (var (name, dataName) in sources)
+            {
+                var data = randomizer.DynamicData.GetData(dataName)
+                    ?? throw new Exception($"{name} data not found");
+                sha.AppendData(Encoding.UTF8.GetBytes(name));
+                sha.AppendData([0]);
+                sha.AppendData(data);
+            }
+            var actual = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
+            if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new RandomizerUserException(
+                    "Event data drift: this build's event CSVs do not match the data " +
+                    $"the multiworld was generated against (expected {expected}, found {actual}). " +
+                    "Update the launcher or regenerate the multiworld.");
+            }
+        }
+
         private static EventNode GetEventTree(ChainsawRandomizer randomizer)
         {
             var eventCsv = randomizer.DynamicData.GetData(DynamicDataName.Events) ?? throw new Exception("Event data not found");
@@ -679,6 +730,102 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                         .ToImmutableArray();
                 }
                 return result;
+            }
+
+            /// <summary>
+            /// Replace the roll with an externally authored event set. The
+            /// forced names are the complete set of events that fire: at every
+            /// decision point the marked candidate wins, an unmarked decision
+            /// point takes its empty option, and events nobody asked for do
+            /// not fire at all, including ones tagged 'always'. Anything that
+            /// does not line up with the tree is a hard error, because a
+            /// silent fallback to rolling would desync the world from the
+            /// multiworld logic without anyone noticing.
+            /// </summary>
+            public void ChooseForced(IReadOnlyList<string> forcedNames)
+            {
+                var byFullName = new Dictionary<string, EventNode>();
+                Index(this);
+
+                var marked = new HashSet<EventNode>();
+                var unknown = new List<string>();
+                foreach (var name in forcedNames)
+                {
+                    if (byFullName.TryGetValue(name, out var node))
+                    {
+                        for (var cur = node; cur != null; cur = cur.Parent)
+                            marked.Add(cur);
+                    }
+                    else
+                    {
+                        unknown.Add(name);
+                    }
+                }
+                if (unknown.Count != 0)
+                {
+                    throw new RandomizerUserException(
+                        $"Unknown forced event(s): {string.Join(", ", unknown)}. " +
+                        "The event data in this build does not match the data the multiworld was generated against.");
+                }
+
+                Filter(this);
+
+                void Index(EventNode node)
+                {
+                    foreach (var child in node.Children)
+                    {
+                        if (child.Kind != NodeKind.Empty)
+                            byFullName[child.FullName] = child;
+                        Index(child);
+                    }
+                }
+
+                void Filter(EventNode node)
+                {
+                    if (node.Kind == NodeKind.Choose && node.Children.Length >= 2)
+                    {
+                        // Mirrors Choose(): only a choose with two or more
+                        // options decides anything; a single-child choose is a
+                        // pass-through and is handled below.
+                        var chosen = node.Children
+                            .Where(x => x.Kind != NodeKind.Empty && marked.Contains(x))
+                            .ToArray();
+                        if (chosen.Length > 1)
+                        {
+                            throw new RandomizerUserException(
+                                $"Conflicting forced events at '{node.FullName}': " +
+                                string.Join(", ", chosen.Select(x => x.Name)));
+                        }
+                        if (chosen.Length == 1)
+                        {
+                            node.Children = [chosen[0]];
+                        }
+                        else if (node.Children.Any(x => x.Kind == NodeKind.Empty))
+                        {
+                            node.Children = [];
+                            return;
+                        }
+                        else
+                        {
+                            throw new RandomizerUserException(
+                                $"The forced event set picks nothing at '{node.FullName}', " +
+                                "which has no empty option. The set is incomplete.");
+                        }
+                    }
+                    else
+                    {
+                        // Not a decision. Unforced events are dropped here so
+                        // the forced list stays the complete set; parts and
+                        // structural nodes ride along with whatever survives.
+                        node.Children = node.Children.RemoveAll(x =>
+                            x.Kind == NodeKind.Empty ||
+                            (x.Kind == NodeKind.Event && !marked.Contains(x)));
+                    }
+                    foreach (var child in node.Children)
+                    {
+                        Filter(child);
+                    }
+                }
             }
 
             public void Choose(ChainsawRandomizer randomizer)

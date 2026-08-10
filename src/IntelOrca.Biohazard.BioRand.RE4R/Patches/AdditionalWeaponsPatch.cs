@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.ComponentModel.Design;
@@ -20,6 +20,12 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
 
         public void Apply()
         {
+            // Player-visible option (extra weapon defs randomized items may use); default ON preserves the
+            // long-standing always-applied behavior. Part of the 2026-07-29
+            // sweep giving every built-in patch a switch (AP_MODE_PATCHES_AUDIT.md).
+            if (!context.ExportingMod && !context.GetConfigOption("additional-weapons", true))
+                return;
+
             var weapons = GetSelection();
             var weaponNames = weapons.Select(x => (string)x["name"]).ToArray();
             foreach (var wpName in weaponNames)
@@ -75,6 +81,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
             FixCamera();
             FixItemMessages();
             AddShellData();
+            FixDropItemCatalog(campaign);
 
             void CreateBulletAttackHit(Campaign campaign)
             {
@@ -766,6 +773,47 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
                     fileRepository.SerializeUserFile(itemMessagePath, itemMessage);
                     fileRepository.SetMsgFile(itemCaptionPath, itemCaption.Build());
                     fileRepository.SetMsgFile(itemNamePath, itemName.Build());
+                }
+            }
+
+            void FixDropItemCatalog(Campaign campaign)
+            {
+                // The engine resolves a ground DropItem's pickup model through the
+                // campaign's DropItemCatalog; an item with no entry silently never
+                // spawns (no model, no prompt). The additional weapons - and the
+                // blast arrows - only have entries in the Separate Ways catalog.
+                if (campaign != Campaign.Leon)
+                    return;
+
+                var sourcePath = "natives/stm/_anotherorder/environment/catalog/item/dropitemcataloguserdata_ao.user.2";
+                var sourceUserFile = context.GetUserFile(sourcePath);
+                var sourceRoot = sourceUserFile.GetObjects(context.TypeRepository)[0];
+                var sourceItems = sourceRoot.Get<RszArrayNode>("Items");
+
+                var itemIds = wpid == 6102 ? new[] { itemId, 112480000 } : new[] { itemId };
+                var targetPaths = new[]
+                {
+                    "natives/stm/_chainsaw/environment/catalog/item/dropitemcataloguserdata_1st.user.2",
+                    "natives/stm/_chainsaw/environment/catalog/item/dropitemcataloguserdata_main.user.2",
+                };
+
+                foreach (var id in itemIds)
+                {
+                    var sourceNode = sourceItems.FirstOrDefault(x => x.Get<int>("ID") == id);
+                    if (sourceNode == null)
+                        continue;
+
+                    foreach (var path in targetPaths)
+                    {
+                        context.ModifyUserFile(path, root =>
+                        {
+                            var items = root.Get<RszArrayNode>("Items");
+                            if (items.Any(x => x.Get<int>("ID") == id))
+                                return root;
+
+                            return root.Set("Items", items.Add(sourceNode));
+                        });
+                    }
                 }
             }
 

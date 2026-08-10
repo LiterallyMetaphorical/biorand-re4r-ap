@@ -14,7 +14,12 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
         public override void Apply(ChainsawRandomizer randomizer, RandomizerLogger logger)
         {
             var fileService = randomizer.GetService<FileService>();
-            PlaceWelcomeDocument();
+            // The "Welcome to BioRand 2.0" note is flavour. Skip it only in MODE 1
+            // (apMode && !random-items), where the world must read as vanilla apart from the AP
+            // placements. Modes 2/3 are genuinely BioRand-randomized, so the note belongs there.
+            if (!randomizer.ApManifestConfiguration.Enabled ||
+                randomizer.GetConfigOption<bool>("random-items"))
+                PlaceWelcomeDocument();
             foreach (var placement in fileService.FilePlacements)
             {
                 PlaceFileGimmick(placement);

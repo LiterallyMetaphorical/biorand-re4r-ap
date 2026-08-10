@@ -24,6 +24,12 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
                 config.AddCommand<SetupCommand>("setup")
                     .WithDescription("Create a mini pak containing all the required vanilla assets.")
                     .WithExample("setup", "-o", "custom.pak", "-i", "C:\\Program Files (x86)\\Steam\\steamapps\\common\\RESIDENT EVIL 4  BIOHAZARD RE4");
+                config.AddCommand<DumpMapSectionsCommand>("dump-map-sections")
+                    .WithDescription("AP fork: export pause-map section tables + map-name strings as JSON.")
+                    .WithExample("dump-map-sections", "-i", "C:\\Program Files (x86)\\Steam\\steamapps\\common\\RESIDENT EVIL 4  BIOHAZARD RE4", "-o", "map_sections_raw.json");
+                config.AddCommand<DumpItemPositionsCommand>("dump-item-positions")
+                    .WithDescription("AP fork: export GameObject GUID -> world position from Leon campaign scenes.")
+                    .WithExample("dump-item-positions", "-i", "C:\\Program Files (x86)\\Steam\\steamapps\\common\\RESIDENT EVIL 4  BIOHAZARD RE4", "-o", "item_positions.json");
                 config.AddCommand<UpdateCommand>("update")
                     .WithDescription("Updates csv file(s).")
                     .WithExample("update");

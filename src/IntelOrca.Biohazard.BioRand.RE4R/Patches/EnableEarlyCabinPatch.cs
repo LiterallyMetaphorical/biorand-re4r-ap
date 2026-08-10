@@ -7,6 +7,12 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
     {
         public void Apply()
         {
+            // Player-visible option (unlocks a vanilla-locked door); default ON preserves the
+            // long-standing always-applied behavior. Part of the 2026-07-29
+            // sweep giving every built-in patch a switch (AP_MODE_PATCHES_AUDIT.md).
+            if (!context.ExportingMod && !context.GetConfigOption("early-cabin-door", true))
+                return;
+
             context.ModifyScnFile("natives/stm/_chainsaw/environment/scene/gimmick/st43/gimmick_st43_301_p000.scn.20", scene =>
             {
                 // Remove lock from iron door preventing you entering cabin

@@ -1,4 +1,4 @@
-﻿using IntelOrca.Biohazard.REE.Rsz;
+using IntelOrca.Biohazard.REE.Rsz;
 
 namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
 {
@@ -12,6 +12,12 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
     {
         public void Apply()
         {
+            // Player-visible option (Novistador navmesh fix); default ON preserves the
+            // long-standing always-applied behavior. Part of the 2026-07-29
+            // sweep giving every built-in patch a switch (AP_MODE_PATCHES_AUDIT.md).
+            if (!context.ExportingMod && !context.GetConfigOption("novis-navigation-fix", true))
+                return;
+
             Apply(
                 "natives/stm/_chainsaw/appsystem/navigation/loc{0}/navigation_loc{1}.scn.20",
                  "AIMap",

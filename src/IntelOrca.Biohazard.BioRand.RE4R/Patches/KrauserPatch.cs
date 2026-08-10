@@ -1,4 +1,4 @@
-﻿using System.Linq;
+using System.Linq;
 
 namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
 {
@@ -6,6 +6,12 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
     {
         public void Apply()
         {
+            // Player-visible option (lets Krauser drop items); default ON preserves the
+            // long-standing always-applied behavior. Part of the 2026-07-29
+            // sweep giving every built-in patch a switch (AP_MODE_PATCHES_AUDIT.md).
+            if (!context.ExportingMod && !context.GetConfigOption("krauser-drops", true))
+                return;
+
             // Allows Krauser to drop items
             var path = "natives/stm/_chainsaw/appsystem/character/ch1b7z0/motionfsm/ch1b7z0.motfsm2.43";
             var data = context.GetFile(path)!;

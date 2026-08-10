@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -49,7 +50,10 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
 
         public override void Apply(ChainsawRandomizer randomizer, RandomizerLogger logger)
         {
-            if (!randomizer.GetConfigOption<bool>("random-items"))
+            var randomItemsEnabled = randomizer.GetConfigOption<bool>("random-items");
+            var apManifest = randomizer.ApManifestConfiguration;
+            var apModeEnabled = apManifest.Enabled;
+            if (!randomItemsEnabled && !apModeEnabled)
                 return;
 
             var preserveModels = randomizer.GetConfigOption<bool>("preserve-item-models");
@@ -57,43 +61,60 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             var areaService = randomizer.AreaService;
             var itemService = randomizer.GetService<ItemService>();
 
-            // Get context IDs for each item
-            foreach (var item in areaService.Areas)
+            PopulateItemPlacementContextIds(areaService, itemService);
+
+            var result = new Dictionary<chainsaw.ContextID, Item>();
+            var modelResult = new Dictionary<chainsaw.ContextID, Item>();
+            ItemPlacement[] itemsToRemove = [];
+
+            if (randomItemsEnabled)
             {
-                foreach (var gameObject in item.Items)
+                itemsToRemove = itemService.ItemPlacements
+                    .Where(x => x.Campaign == randomizer.Campaign)
+                    .Where(x => x.Tags.Contains(ItemTags.Remove))
+                    .ToArray();
+
+                var itemsToChange = itemService.ItemPlacements
+                    .Where(x => x.Campaign == randomizer.Campaign)
+                    .Where(x => !x.Tags.Contains(ItemTags.Remove))
+                    .Where(x => CanChangeItem(randomizer, x))
+                    .ToArray();
+
+                var randomizedItems = Randomize(randomizer, itemsToChange, logger);
+                MergePlacements(result, randomizedItems);
+                if (!preserveModels)
                 {
-                    var placement = itemService.FromGuid(gameObject.Guid);
-                    if (placement != null)
-                    {
-                        var itemDrop = gameObject.FindComponent("chainsaw.DropItem")!;
-                        var itemData = itemDrop.Get<chainsaw.DropItemContext.SaveData>("_ItemData");
-                        placement.OldItem = new Item(itemData.ItemID, itemData.Count);
-                        placement.ContextId = itemDrop.Get<chainsaw.ContextID>("_ID");
-                    }
+                    MergePlacements(modelResult, randomizedItems);
                 }
             }
 
-            var itemsToRemove = itemService.ItemPlacements
-                .Where(x => x.Campaign == randomizer.Campaign)
-                .Where(x => x.Tags.Contains(ItemTags.Remove))
-                .ToArray();
-
-            var itemsToChange = itemService.ItemPlacements
-                .Where(x => x.Campaign == randomizer.Campaign)
-                .Where(x => !x.Tags.Contains(ItemTags.Remove))
-                .Where(x => CanChangeItem(randomizer, x))
-                .ToArray();
-
-            var result = Randomize(randomizer, itemsToChange, logger);
+            if (apModeEnabled)
+            {
+                RelocateRevisitDrops(areaService, logger);
+                var apPlacements = BuildApPlacements(randomizer, itemService, logger);
+                MergePlacements(result, apPlacements);
+                MergePlacements(modelResult, apPlacements);
+            }
 
             foreach (var area in areaService.Areas)
             {
-                if (!preserveModels)
+                if (modelResult.Count != 0)
                 {
-                    UpdateModels(area, result);
+                    UpdateModels(area, modelResult);
                 }
-                area.ItemSaveData.Update(result);
+                if (result.Count != 0)
+                {
+                    area.ItemSaveData.Update(result);
+                }
             }
+
+            if (apModeEnabled)
+            {
+                CanonicalizeDifficultyVariantDrops(areaService, itemService, logger);
+            }
+
+            if (!randomItemsEnabled)
+                return;
 
             foreach (var item in itemsToRemove)
             {
@@ -179,6 +200,187 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                 }
 
                 area.Scene = area.Scene.UpdateGameObject(gameObject);
+            }
+        }
+
+        // Exactly three AP-pool drops sit inside a "再探索" (re-exploration)
+        // scene folder, which the scenario system only activates in the
+        // late-game castle revisit state: the Gallery brown chicken egg, the
+        // Wine Cellar depraved idol, and the Mines ornate-beetle drawer
+        // content. Anything the multiworld places there is unreachable until
+        // that state flips, while the AP dataset's stage-derived chapter
+        // labels (8/8/9) promise first-visit availability - a logic/physical
+        // mismatch that stranded a progression item live (Cam's Lithographic
+        // Stone D at the egg spot, 2026-07-30). AP mode relocates the three
+        // GameObjects to their scene root so they spawn from the area's first
+        // load, making the labels truthful. Verified safe: the egg and idol
+        // drops carry no gimmick relation, and the beetle's locked-drawer
+        // gimmick (gm84_902, ctx 1/11/3635) sits ungated at gimmick-scene
+        // root, so the always-present drawer simply has its related content
+        // registered from the start.
+        private static readonly Guid[] RevisitDropGuids =
+        [
+            new("c579fc1d-5015-4b55-a2f9-c19d92ffd058"), // Gallery brown chicken egg
+            new("b8db5d3f-c67b-48bf-9857-891db4b65769"), // Wine Cellar depraved idol
+            new("377cda0f-d9de-4ecc-84da-9e12d125ce2e"), // Mines ornate beetle (drawer)
+        ];
+
+        private static void RelocateRevisitDrops(AreaService areaService, RandomizerLogger logger)
+        {
+            logger.Push("Relocating revisit-gated drops");
+            foreach (var guid in RevisitDropGuids)
+            {
+                var area = areaService.FindAreaContainingGameObject(guid)
+                    ?? throw new RandomizerUserException(
+                        $"Revisit-gated drop '{guid}' was not found in any area scene.");
+                var gameObject = area.Scene.FindGameObject(guid)
+                    ?? throw new RandomizerUserException(
+                        $"Revisit-gated drop '{guid}' was not found in its area scene.");
+                area.Scene = area.Scene.RemoveGameObject(guid);
+                area.Scene = area.Scene.Add(gameObject);
+                logger.LogLine($"{guid} relocated out of the revisit folder to scene root");
+            }
+            logger.Pop();
+        }
+
+        // The Bindery lithographic stones are the only AP-pool drops whose spawn
+        // is difficulty-gated (chainsaw.CheckFlagSettings referencing the
+        // DifficultySettingCatalog flags in catalog_1st.scn). The game ships two
+        // variants of each stone - Assisted/Standard positions and
+        // Hardcore/Professional positions - plus a hardcore-only Velvet Blue at
+        // the standard Stone D spot. Only one set can ever spawn on a given
+        // save, so keeping both sets as AP locations strands 3-4 checks (and
+        // whatever the multiworld placed on them) on every save. AP mode
+        // canonicalizes the room to the standard layout on every difficulty:
+        // the standard three lose their difficulty condition, the hardcore four
+        // are removed outright. Leaving the hardcore set in place would spawn
+        // vanilla stones next to the AP replacements on hardcore saves and
+        // short-circuit the stone-door progression the multiworld shuffles.
+        // The apworld excludes the same four GUIDs from the location pool
+        // (data_parser.py hard-variant exclusion) - keep the two lists in sync.
+        private static readonly Guid[] StandardVariantDropGuids =
+        [
+            new("989dc5a8-5de0-4c6e-ac0e-97b2c9a00481"), // Lithographic Stone B
+            new("51053e64-b90f-43f4-8845-d2a3194f2a7c"), // Lithographic Stone C
+            new("4ce682fe-d46b-46f2-8deb-b72c14a48ac2"), // Lithographic Stone D
+        ];
+
+        private static readonly Guid[] HardVariantDropGuids =
+        [
+            new("32ead8bf-4613-47fc-a5b3-8458668d74d7"), // Lithographic Stone B (hardcore)
+            new("e6d63768-091b-4706-bce4-837b940915a1"), // Lithographic Stone C (hardcore)
+            new("51990017-8109-465d-a21e-4a55ff35ac21"), // Lithographic Stone D (hardcore)
+            new("7a1598f0-749c-4e55-a23d-424a6b8e9911"), // Velvet Blue (hardcore stand-in for Stone D)
+        ];
+
+        private static void CanonicalizeDifficultyVariantDrops(
+            AreaService areaService,
+            ItemService itemService,
+            RandomizerLogger logger)
+        {
+            logger.Push("Canonicalizing difficulty-variant drops");
+
+            foreach (var guid in StandardVariantDropGuids)
+            {
+                var area = areaService.FindAreaContainingGameObject(guid)
+                    ?? throw new RandomizerUserException(
+                        $"Difficulty-variant drop '{guid}' was not found in any area scene.");
+                var gameObject = area.Scene.FindGameObject(guid)
+                    ?? throw new RandomizerUserException(
+                        $"Difficulty-variant drop '{guid}' was not found in its area scene.");
+                // Raw node surgery on purpose: CheckFlagSettings carries the
+                // engine's one GENERIC field (OptionSettings<Param>), and the
+                // serializer cannot match its CLR name against the RSZ name -
+                // a typed FindComponent<chainsaw.CheckFlagSettings>() here
+                // crashed every AP-mode generation. Only the non-generic
+                // empty FlagCondition is ever serialized.
+                var componentNode = gameObject.FindComponent("chainsaw.CheckFlagSettings")
+                    ?? throw new RandomizerUserException(
+                        $"Difficulty-variant drop '{guid}' has no CheckFlagSettings component.");
+                var typeRepository = gameObject.Settings.Type.Repository;
+
+                var optionSettingsNode = (RszObjectNode)componentNode["_Params"];
+                var paramsArray = (RszArrayNode)optionSettingsNode["_Params"];
+                var paramChildren = paramsArray.Children;
+                for (var i = 0; i < paramChildren.Length; i++)
+                {
+                    var paramNode = (RszObjectNode)paramChildren[i];
+                    paramChildren = paramChildren.SetItem(
+                        i,
+                        paramNode.Set("_FlagCondition", typeRepository.Serialize(new chainsaw.FlagCondition())));
+                }
+                componentNode = componentNode.Set(
+                    "_Params",
+                    optionSettingsNode.Set("_Params", paramsArray.WithChildren(paramChildren)));
+
+                gameObject = gameObject.AddOrUpdateComponent(componentNode);
+                area.Scene = area.Scene.UpdateGameObject(gameObject);
+                logger.LogLine($"{guid} spawns on all difficulties");
+            }
+
+            foreach (var guid in HardVariantDropGuids)
+            {
+                var placement = itemService.FromGuid(guid)
+                    ?? throw new RandomizerUserException(
+                        $"Difficulty-variant drop '{guid}' was not found in BioRand item data.");
+                var area = areaService.FindAreaContainingGameObject(guid)
+                    ?? throw new RandomizerUserException(
+                        $"Difficulty-variant drop '{guid}' was not found in any area scene.");
+
+                area.Scene = area.Scene.RemoveGameObject(guid);
+                area.ItemSaveData.Remove(placement.ContextId);
+                logger.LogLine($"{guid} removed (hard-difficulty variant)");
+            }
+
+            logger.Pop();
+        }
+
+        private static void PopulateItemPlacementContextIds(AreaService areaService, ItemService itemService)
+        {
+            foreach (var area in areaService.Areas)
+            {
+                foreach (var gameObject in area.Items)
+                {
+                    var placement = itemService.FromGuid(gameObject.Guid);
+                    if (placement == null)
+                        continue;
+
+                    var itemDrop = gameObject.FindComponent("chainsaw.DropItem")!;
+                    var itemData = itemDrop.Get<chainsaw.DropItemContext.SaveData>("_ItemData");
+                    placement.OldItem = new Item(itemData.ItemID, itemData.Count);
+                    placement.ContextId = itemDrop.Get<chainsaw.ContextID>("_ID");
+                }
+            }
+        }
+
+        private static Dictionary<chainsaw.ContextID, Item> BuildApPlacements(ChainsawRandomizer randomizer, ItemService itemService, RandomizerLogger logger)
+        {
+            var result = new Dictionary<chainsaw.ContextID, Item>();
+            logger.Push("Applying AP manifest");
+            foreach (var manifestPlacement in randomizer.ApManifestConfiguration.Placements.OrderBy(x => x.Key))
+            {
+                var placement = itemService.FromGuid(manifestPlacement.Key)
+                    ?? throw new RandomizerUserException($"AP manifest GUID '{manifestPlacement.Key}' was not found in BioRand item data.");
+
+                if (placement.Campaign != randomizer.Campaign)
+                    throw new RandomizerUserException($"AP manifest GUID '{manifestPlacement.Key}' belongs to {placement.Campaign}, not {randomizer.Campaign}.");
+
+                if (placement.ContextId.Equals(new chainsaw.ContextID()))
+                    throw new RandomizerUserException($"AP manifest GUID '{manifestPlacement.Key}' did not resolve to a scene ContextID.");
+
+                var newItem = new Item(manifestPlacement.Value.ItemId, manifestPlacement.Value.Count);
+                result[placement.ContextId] = newItem;
+                logger.LogLine($"{placement.GuidOrAuto} becomes {newItem} (AP)");
+            }
+            logger.Pop();
+            return result;
+        }
+
+        private static void MergePlacements(Dictionary<chainsaw.ContextID, Item> destination, Dictionary<chainsaw.ContextID, Item> source)
+        {
+            foreach (var kvp in source)
+            {
+                destination[kvp.Key] = kvp.Value;
             }
         }
 

@@ -1,4 +1,4 @@
-﻿using System.Linq;
+using System.Linq;
 using chainsaw;
 using IntelOrca.Biohazard.REE.Rsz;
 
@@ -14,6 +14,12 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
     {
         public void Apply()
         {
+            // Player-visible option (extra laser sight combinations); default ON preserves the
+            // long-standing always-applied behavior. Part of the 2026-07-29
+            // sweep giving every built-in patch a switch (AP_MODE_PATCHES_AUDIT.md).
+            if (!context.ExportingMod && !context.GetConfigOption("laser-sight-combos", true))
+                return;
+
             // Main
             Apply(
                 "natives/stm/_chainsaw/appsystem/ui/userdata/weaponpartscombinedefinitionuserdata.user.2",

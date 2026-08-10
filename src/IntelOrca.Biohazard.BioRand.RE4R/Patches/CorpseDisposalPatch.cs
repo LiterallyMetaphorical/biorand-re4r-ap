@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using IntelOrca.Biohazard.REE.Rsz;
 
@@ -8,6 +8,12 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
     {
         public void Apply()
         {
+            // Player-visible option (gameplay mechanic expansion); default ON preserves the
+            // long-standing always-applied behavior. Part of the 2026-07-29
+            // sweep giving every built-in patch a switch (AP_MODE_PATCHES_AUDIT.md).
+            if (!context.ExportingMod && !context.GetConfigOption("corpse-disposal", true))
+                return;
+
             // Allow All Enemy Corpses to be Disposed of using games Corpse Disposal Mechanic
 
             var charactersByBasePath = new Dictionary<string, string[]>
