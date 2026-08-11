@@ -343,6 +343,244 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
                 FixWeaponCustom();
                 FixWeaponCustomDetail();
 
+                int GetInt(string stat, int level) => Convert.ToInt32(info[$"{stat} level {level}"], CultureInfo.InvariantCulture);
+                float GetFloat(string stat, int level) => Convert.ToSingle(info[$"{stat} level {level}"], CultureInfo.InvariantCulture);
+                string GetInfo(string stat, int level) => Convert.ToString(info[$"{stat} level {level}"], CultureInfo.InvariantCulture)!;
+
+                static void Resize<T>(List<T> values, int count, Func<T> factory)
+                {
+                    if (values.Count > count)
+                        values.RemoveRange(count, values.Count - count);
+                    while (values.Count < count)
+                        values.Add(factory());
+                }
+
+                T CloneRszData<T>(T source) where T : notnull
+                {
+                    var typeName = source.GetType().FullName!.Replace('+', '.');
+                    var rszNode = RszSerializer.Serialize(context.TypeRepository.FromName(typeName)!, source);
+                    return RszSerializer.Deserialize<T>(rszNode)!;
+                }
+
+                chainsaw.WeaponCustomUserdata.Common CloneMainCategory(RszArrayNode stages, int category)
+                {
+                    var template = stages
+                        .SelectMany(x => x.Get<RszObjectNode>("_WeaponCustom").Get<RszArrayNode>("_Commons"))
+                        .FirstOrDefault(x => x.Get<int>("_CommonCustomCategory") == category)
+                        ?? throw new InvalidOperationException($"No valid main weapon custom template for category {category}.");
+                    return CloneRszData(RszSerializer.Deserialize<chainsaw.WeaponCustomUserdata.Common>(template)!);
+                }
+
+                chainsaw.WeaponCustomUserdata.Individual CloneMainIndividual(RszArrayNode stages, int category)
+                {
+                    var template = stages
+                        .SelectMany(x => x.Get<RszObjectNode>("_WeaponCustom").Get<RszArrayNode>("_Individuals"))
+                        .FirstOrDefault(x => x.Get<int>("_IndividualCustomCategory") == category)
+                        ?? throw new InvalidOperationException($"No valid main weapon custom template for category {category}.");
+                    return CloneRszData(RszSerializer.Deserialize<chainsaw.WeaponCustomUserdata.Individual>(template)!);
+                }
+
+                chainsaw.WeaponDetailCustomUserdata.CommonCustom CloneDetailCategory(RszArrayNode stages, int category)
+                {
+                    var template = stages
+                        .SelectMany(x => x.Get<RszObjectNode>("_WeaponDetailCustom").Get<RszArrayNode>("_CommonCustoms"))
+                        .FirstOrDefault(x => x.Get<int>("_CommonCustomCategory") == category)
+                        ?? throw new InvalidOperationException($"No valid detail weapon custom template for category {category}.");
+                    return CloneRszData(RszSerializer.Deserialize<chainsaw.WeaponDetailCustomUserdata.CommonCustom>(template)!);
+                }
+
+                chainsaw.WeaponDetailCustomUserdata.IndividualCustom CloneDetailIndividual(RszArrayNode stages, int category)
+                {
+                    var template = stages
+                        .SelectMany(x => x.Get<RszObjectNode>("_WeaponDetailCustom").Get<RszArrayNode>("_IndividualCustoms"))
+                        .FirstOrDefault(x => x.Get<int>("_IndividualCustomCategory") == category)
+                        ?? throw new InvalidOperationException($"No valid detail weapon custom template for category {category}.");
+                    return CloneRszData(RszSerializer.Deserialize<chainsaw.WeaponDetailCustomUserdata.IndividualCustom>(template)!);
+                }
+
+                RszObjectNode NormalizeXmMain(RszObjectNode node, RszArrayNode templateStages)
+                {
+                    var stage = RszSerializer.Deserialize<chainsaw.WeaponCustomUserdata.WeaponStage>(node)!;
+                    var custom = stage._WeaponCustom;
+
+                    var power = custom._Commons.FirstOrDefault(x => x._CommonCustomCategory == 0);
+                    if (power == null)
+                    {
+                        power = CloneMainCategory(templateStages, 0);
+                        power._CommonCustomCategory = 0;
+                        custom._Commons.Insert(0, power);
+                    }
+                    Resize(power._CustomAttackUp._AttackUpCustomStages, 5, () => new chainsaw.WeaponCustomUserdata.AttackUpCustomStage());
+                    for (var i = 0; i < 5; i++)
+                    {
+                        var level = power._CustomAttackUp._AttackUpCustomStages[i];
+                        level._Cost = GetInt("damage cost", i + 1);
+                        level._Info = GetInfo("damage", i + 1);
+                        level._AttackUpParams.Clear();
+                        if (i != 0)
+                        {
+                            for (var parameter = 0; parameter < 4; parameter++)
+                            {
+                                level._AttackUpParams.Add(new chainsaw.WeaponCustomUserdata.AttackUpParam
+                                {
+                                    _Level = i,
+                                    _AttackUp = parameter
+                                });
+                            }
+                        }
+                    }
+
+                    var ammo = custom._Commons.FirstOrDefault(x => x._CommonCustomCategory == 2);
+                    if (ammo == null)
+                    {
+                        ammo = CloneMainCategory(templateStages, 2);
+                        ammo._CommonCustomCategory = 2;
+                        custom._Commons.Add(ammo);
+                    }
+                    Resize(ammo._CustomAmmoMaxUp._AmmoMaxUpCustomStages, 5, () => new chainsaw.WeaponCustomUserdata.AmmoMaxUpCustomStage());
+                    for (var i = 0; i < 5; i++)
+                    {
+                        var level = ammo._CustomAmmoMaxUp._AmmoMaxUpCustomStages[i];
+                        level._Cost = GetInt("ammo capacity cost", i + 1);
+                        level._Info = GetInfo("ammo capacity", i + 1);
+                        level._AmmoMaxUpParams.Clear();
+                        if (i != 0)
+                            level._AmmoMaxUpParams.Add(new chainsaw.WeaponCustomUserdata.AmmoMaxUpParam { _Level = i });
+                    }
+
+                    var critical = custom._Individuals.FirstOrDefault(x => x._IndividualCustomCategory == 0);
+                    if (critical == null)
+                    {
+                        critical = CloneMainIndividual(templateStages, 0);
+                        critical._IndividualCustomCategory = 0;
+                        custom._Individuals.Add(critical);
+                    }
+                    Resize(critical._CustomCriticalRate._CriticalRateCustomStages, 5, () => new chainsaw.WeaponCustomUserdata.CriticalRateCustomStage());
+                    for (var i = 0; i < 5; i++)
+                    {
+                        var level = critical._CustomCriticalRate._CriticalRateCustomStages[i];
+                        level._Cost = GetInt("critical rate cost", i + 1);
+                        level._Info = GetInfo("critical rate", i + 1);
+                        level._CriticalRateParams.Clear();
+                        if (i != 0)
+                        {
+                            level._CriticalRateParams.Add(new chainsaw.WeaponCustomUserdata.CriticalRateParam { _Level = i, _CriticalRate = 0 });
+                            level._CriticalRateParams.Add(new chainsaw.WeaponCustomUserdata.CriticalRateParam { _Level = i, _CriticalRate = 1 });
+                        }
+                    }
+
+                    var reload = custom._Individuals.FirstOrDefault(x => x._IndividualCustomCategory == 7);
+                    if (reload == null)
+                    {
+                        reload = CloneMainIndividual(templateStages, 7);
+                        reload._IndividualCustomCategory = 7;
+                        custom._Individuals.Add(reload);
+                    }
+                    Resize(reload._CustomReloadSpeed._ReloadSpeedCustomStages, 5, () => new chainsaw.WeaponCustomUserdata.ReloadSpeedCustomStage());
+                    for (var i = 0; i < 5; i++)
+                    {
+                        var level = reload._CustomReloadSpeed._ReloadSpeedCustomStages[i];
+                        level._Cost = GetInt("reload speed cost", i + 1);
+                        level._Info = GetInfo("reload speed", i + 1);
+                        level._ReloadSpeedParams.Clear();
+                        if (i != 0)
+                        {
+                            level._ReloadSpeedParams.Add(new chainsaw.WeaponCustomUserdata.ReloadSpeedParam { _Level = i, _ReloadSpeed = 1 });
+                        }
+                    }
+
+                    return (RszObjectNode)RszSerializer.Serialize(node.Type, stage);
+                }
+
+                RszObjectNode NormalizeXmDetail(RszObjectNode node, RszArrayNode templateStages)
+                {
+                    var stage = RszSerializer.Deserialize<chainsaw.WeaponDetailCustomUserdata.WeaponDetailStage>(node)!;
+                    var custom = stage._WeaponDetailCustom;
+
+                    var power = custom._CommonCustoms.FirstOrDefault(x => x._CommonCustomCategory == 0);
+                    if (power == null)
+                    {
+                        power = CloneDetailCategory(templateStages, 0);
+                        power._CommonCustomCategory = 0;
+                        custom._CommonCustoms.Insert(0, power);
+                    }
+                    SetCurve(power._AttackUp._DamageRates, "damage");
+                    SetCurve(power._AttackUp._WinceRates, "wince");
+                    SetCurve(power._AttackUp._BreakRates, "break");
+                    SetCurve(power._AttackUp._StoppingRates, "stopping");
+
+                    var ammo = custom._CommonCustoms.FirstOrDefault(x => x._CommonCustomCategory == 2);
+                    if (ammo == null)
+                    {
+                        ammo = CloneDetailCategory(templateStages, 2);
+                        ammo._CommonCustomCategory = 2;
+                        custom._CommonCustoms.Add(ammo);
+                    }
+                    Resize(ammo._AmmoMaxUp._AmmoMaxs, 5, () => 0);
+                    for (var i = 0; i < 5; i++)
+                        ammo._AmmoMaxUp._AmmoMaxs[i] = GetInt("ammo capacity", i + 1);
+
+                    var critical = custom._IndividualCustoms.FirstOrDefault(x => x._IndividualCustomCategory == 0);
+                    if (critical == null)
+                    {
+                        critical = CloneDetailIndividual(templateStages, 0);
+                        critical._IndividualCustomCategory = 0;
+                        custom._IndividualCustoms.Add(critical);
+                    }
+                    Resize(critical._CriticalRate._CriticalRate_Normal, 5, () => 0);
+                    Resize(critical._CriticalRate._CriticalRate_Fit, 5, () => 0);
+                    for (var i = 0; i < 5; i++)
+                    {
+                        var value = GetFloat("critical rate", i + 1);
+                        critical._CriticalRate._CriticalRate_Normal[i] = value;
+                        critical._CriticalRate._CriticalRate_Fit[i] = value;
+                    }
+
+                    var reload = custom._IndividualCustoms.FirstOrDefault(x => x._IndividualCustomCategory == 7);
+                    if (reload == null)
+                    {
+                        reload = CloneDetailIndividual(templateStages, 7);
+                        reload._IndividualCustomCategory = 7;
+                        custom._IndividualCustoms.Add(reload);
+                    }
+                    Resize(reload._ReloadSpeed._ReloadSpeedRates, 5, () => 0);
+                    reload._ReloadSpeed._ReloadNums.Clear();
+                    for (var i = 0; i < 5; i++)
+                        reload._ReloadSpeed._ReloadSpeedRates[i] = GetFloat("reload speed", i + 1);
+
+                    // XM's rapid detail curve is part of its fixed story behavior, not wpbase's randomized fire-rate stat.
+                    var rapid = custom._IndividualCustoms.FirstOrDefault(x => x._IndividualCustomCategory == 8);
+                    if (rapid != null)
+                    {
+                        Resize(rapid._Rapid._RapidSpeed, 5, () => 0);
+                        rapid._Rapid._RapidSpeed[0] = 2.2f;
+                        rapid._Rapid._RapidSpeed[1] = 2.0f;
+                        rapid._Rapid._RapidSpeed[2] = 1.8f;
+                        rapid._Rapid._RapidSpeed[3] = 1.6f;
+                        rapid._Rapid._RapidSpeed[4] = 1.4f;
+                    }
+
+                    return (RszObjectNode)RszSerializer.Serialize(node.Type, stage);
+
+                    void SetCurve(List<chainsaw.ShellBaseAttackInfo.CurveVariable> values, string stat)
+                    {
+                        var template = custom._CommonCustoms
+                            .SelectMany(x => new[]
+                            {
+                                x._AttackUp._DamageRates,
+                                x._AttackUp._WinceRates,
+                                x._AttackUp._BreakRates,
+                                x._AttackUp._StoppingRates
+                            })
+                            .FirstOrDefault(x => x.Count > 0 && x[0]?._RateCurve != null)?[0]
+                            ?? throw new InvalidOperationException($"No valid XM curve template for {stat}.");
+                        Resize(values, 5, () => CloneRszData(template));
+                        var baseValue = GetFloat(stat, 1);
+                        for (var i = 0; i < 5; i++)
+                            values[i]._BaseValue = GetFloat(stat, i + 1) / baseValue;
+                    }
+                }
+
                 void FixWeaponCustom()
                 {
                     var sourcePath = "natives/stm/_mercenaries/appsystem/weaponcustom/weaponcustomuserdata_mc.user.2";
@@ -369,6 +607,9 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
                         weaponCustom = weaponCustom.Set("_LimitBreak", limitBreak);
                         sourceNode = sourceNode.Set("_WeaponCustom", weaponCustom);
                     }
+
+                    if (wpid == 6300)
+                        sourceNode = NormalizeXmMain((RszObjectNode)sourceNode, sourceDataTable);
 
                     var path = campaign == Campaign.Leon ?
                         "natives/stm/_chainsaw/appsystem/weaponcustom/weaponcustomuserdata.user.2" :
@@ -413,29 +654,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
                     if (wpid == 6300)
                     {
                         sourceNode = sourceNode.Set("_WeaponID", wpid);
-
-                        var weaponDetailCustom = sourceNode.Get<RszObjectNode>("_WeaponDetailCustom");
-                        var individualCustoms = weaponDetailCustom.Get<RszArrayNode>("_IndividualCustoms");
-
-                        if (individualCustoms.Length > 1)
-                        {
-                            var rapidCustom = individualCustoms[1];
-                            var rapid = rapidCustom.Get<RszObjectNode>("_Rapid");
-                            var rapidSpeed = rapid.Get<RszArrayNode>("_RapidSpeed");
-
-                            rapidSpeed = rapidSpeed
-                                .SetItem(0, 2.2f)
-                                .SetItem(1, 2.0f)
-                                .SetItem(2, 1.8f)
-                                .SetItem(3, 1.6f)
-                                .SetItem(4, 1.4f);
-
-                            rapid = rapid.Set("_RapidSpeed", rapidSpeed);
-                            rapidCustom = rapidCustom.Set("_Rapid", rapid);
-                            individualCustoms = individualCustoms.SetItem(1, rapidCustom);
-                            weaponDetailCustom = weaponDetailCustom.Set("_IndividualCustoms", individualCustoms);
-                            sourceNode = sourceNode.Set("_WeaponDetailCustom", weaponDetailCustom);
-                        }
+                        sourceNode = NormalizeXmDetail((RszObjectNode)sourceNode, sourceDataTable);
                     }
 
                     var path = campaign == Campaign.Leon ?

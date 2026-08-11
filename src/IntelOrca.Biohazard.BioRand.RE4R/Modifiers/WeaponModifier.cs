@@ -20,6 +20,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
 
         private Func<string, Guid> _addMessage = _ => default;
         private Dictionary<(int, WeaponUpgradePath), float> _baseStats = new();
+        private readonly HashSet<(int, WeaponUpgradeKind)> _invalidUpgradeDiagnostics = new();
         private WeaponStatTable? _weaponStatTable;
 
         private static string GetMainPath(ChainsawRandomizer randomizer)
@@ -86,6 +87,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
         public override void Apply(ChainsawRandomizer randomizer, RandomizerLogger logger)
         {
             _baseStats.Clear();
+            _invalidUpgradeDiagnostics.Clear();
 
             var rng = randomizer.GetRng("modifier/weapon");
             var priceRng = rng.NextFork();
@@ -131,11 +133,11 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                         }
                         if (randomStats)
                         {
-                            RandomizeStats(randomizer, wp, valueRng, randomUpgrades);
+                            RandomizeStats(randomizer, wp, valueRng, randomUpgrades, logger);
                         }
                         if (randomPrices)
                         {
-                            RandomizePrices(rng, wp, randomPrices);
+                            RandomizePrices(rng, wp);
                         }
                     });
                 }
@@ -169,7 +171,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             var exclusive = wp.Modifiers.OfType<IWeaponExclusive>().FirstOrDefault(x => x.Kind == kind);
 
             var cost = upgrade == null ? 0 : upgrade.Cost.Skip(1).Sum();
-            var info = upgrade == null ? fallback : float.Parse(upgrade.Levels[^1].Info);
+            var info = upgrade == null || upgrade.Levels.Count == 0 ? fallback : float.Parse(upgrade.Levels[^1].Info);
             if (exclusive != null)
             {
                 cost += exclusive.Cost;
@@ -178,18 +180,22 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             return (cost, info);
         }
 
-        private void RandomizeStats(ChainsawRandomizer randomizer, WeaponStats wp, Rng rng, bool randomUpgrades)
+        private void RandomizeStats(ChainsawRandomizer randomizer, WeaponStats wp, Rng rng, bool randomUpgrades, RandomizerLogger logger)
         {
             var exclusives = wp.Modifiers.OfType<IWeaponExclusive>().ToImmutableArray();
 
-            if (RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.PowerDamage) is StatRange pDamage)
+            if (CanRandomizeUpgrade(wp, WeaponUpgradePath.PowerDamage, logger))
             {
-                var pWince = RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.PowerWince)!.Value;
-                var pBreak = RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.PowerBreak)!.Value;
-                var pStopping = RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.PowerStopping)!.Value;
+                var pDamage = RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.PowerDamage);
+                var pWince = RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.PowerWince);
+                var pBreak = RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.PowerBreak);
+                var pStopping = RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.PowerStopping);
                 var pExplosion = RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.PowerExplosionRadiusScale);
                 var pExplosionSensor = RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.PowerExplosionSensorRadiusScale);
-                RandomizePower(wp, pDamage, pDamage, pWince, pBreak, pStopping, pExplosion, pExplosionSensor);
+                if (pDamage is StatRange pMain && pWince is StatRange pWinceValue && pBreak is StatRange pBreakValue && pStopping is StatRange pStoppingValue)
+                {
+                    RandomizePower(wp, pMain, pMain, pWinceValue, pBreakValue, pStoppingValue, pExplosion, pExplosionSensor);
+                }
             }
 
             // if (RandomizeFromRanges(rng, wp, WeaponUpgradePath.PowerDamage) is StatRange pDamage)
@@ -202,7 +208,8 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             //     RandomizePower(wp, pStopping, null, pWince, pBreak, pStopping, null, null, "Increase stopping power.");
             // }
 
-            if (RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.AmmoCapacity, 1) is StatRange ammoCapacity)
+            if (CanRandomizeUpgrade(wp, WeaponUpgradePath.AmmoCapacity, logger) &&
+                RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.AmmoCapacity, 1) is StatRange ammoCapacity)
             {
                 RandomizeAmmoCapacity(wp, ammoCapacity);
             }
@@ -210,12 +217,14 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             if (randomUpgrades)
             {
                 if (!exclusives.Any(x => x.Kind == WeaponUpgradeKind.CriticalRate) &&
+                    CanRandomizeUpgrade(wp, WeaponUpgradePath.CriticalRate, logger) &&
                     RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.CriticalRate, 1) is StatRange criticalRate)
                 {
                     RandomizeCriticalRate(wp, criticalRate);
                 }
 
                 if (!exclusives.Any(x => x.Kind == WeaponUpgradeKind.Penetration) &&
+                    CanRandomizeUpgrade(wp, WeaponUpgradePath.Penetration, logger) &&
                     RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.Penetration, 1) is StatRange penetration)
                 {
                     RandomizePenetration(wp, penetration);
@@ -225,21 +234,29 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             switch (GetReloadSubKind(rng, wp, randomUpgrades))
             {
                 case WeaponUpgradePath.ReloadSpeed:
-                    var reloadSpeed = RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.ReloadSpeed);
-                    RandomizeReloadSpeed(wp, reloadSpeed!.Value);
+                    if (CanRandomizeUpgrade(wp, WeaponUpgradePath.ReloadSpeed, logger) &&
+                        RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.ReloadSpeed) is StatRange reloadSpeed)
+                    {
+                        RandomizeReloadSpeed(wp, reloadSpeed);
+                    }
                     break;
                 case WeaponUpgradePath.ReloadRounds:
-                    var reloadRounds = RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.ReloadRounds, 1);
-                    RandomizeReloadRounds(wp, reloadRounds!.Value);
+                    if (CanRandomizeUpgrade(wp, WeaponUpgradePath.ReloadRounds, logger) &&
+                        RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.ReloadRounds, 1) is StatRange reloadRounds)
+                    {
+                        RandomizeReloadRounds(wp, reloadRounds);
+                    }
                     break;
             }
 
-            if (RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.FireRate, -0.05f) is StatRange fireRate)
+            if (CanRandomizeUpgrade(wp, WeaponUpgradePath.FireRate, logger) &&
+                RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.FireRate, -0.05f) is StatRange fireRate)
             {
                 RandomizeFireRate(wp, fireRate);
             }
 
-            if (RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.Durability, 100) is StatRange durability)
+            if (CanRandomizeUpgrade(wp, WeaponUpgradePath.Durability, logger) &&
+                RandomizeFromRanges(randomizer, rng, wp, WeaponUpgradePath.Durability, 100) is StatRange durability)
             {
                 RandomizeDurability(wp, durability);
 
@@ -409,6 +426,52 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             return true;
         }
 
+        private bool CanRandomizeUpgrade(WeaponStats wp, WeaponUpgradePath path, RandomizerLogger logger)
+        {
+            if (!Supports(wp, path))
+                return false;
+
+            var kind = GetUpgradeKind(path);
+            var upgrade = wp.Modifiers
+                .OfType<IWeaponUpgrade>()
+                .FirstOrDefault(x => x.Kind == kind);
+            var costLength = upgrade?.Cost.Length ?? 0;
+            if (upgrade == null)
+            {
+                if (HasRandomizationData(wp, path))
+                    return true;
+            }
+            else if (costLength >= 5 && upgrade.Levels.Count >= 5)
+                return true;
+
+            if (_invalidUpgradeDiagnostics.Add((wp.Id, kind)))
+            {
+                logger.LogLine($"Skipping weapon {wp.Id} ({wp.Name}) upgrade {kind}: stat {WeaponStatTable.GetPropertyName(path)}, path {path}, requested level 5, Cost.Length {costLength}.");
+            }
+            return false;
+        }
+
+        private bool HasRandomizationData(WeaponStats wp, WeaponUpgradePath path)
+        {
+            var property = WeaponStatTable.GetPropertyName(path);
+            var table = _weaponStatTable!;
+            if (!table.TryGetValue(wp.Id, $"{property}/level 1/min", out _) ||
+                !table.TryGetValue(wp.Id, $"{property}/level 1/max", out _) ||
+                !table.TryGetValue(wp.Id, $"{property}/level 5/min", out _) ||
+                !table.TryGetValue(wp.Id, $"{property}/level 5/max", out _))
+            {
+                return false;
+            }
+
+            for (var level = 1; level <= 5; level++)
+            {
+                if (!table.TryGetValue(wp.Id, $"{property} cost/level {level}", out _))
+                    return false;
+            }
+
+            return true;
+        }
+
         private StatRange? RandomizeFromRanges(ChainsawRandomizer randomizer, Rng rng, WeaponStats wp, WeaponUpgradePath path, float minIncrement = 0.05f)
         {
             var property = WeaponStatTable.GetPropertyName(path);
@@ -476,7 +539,12 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                 ? Math.Max(l1 + (4 * minIncrement), r(l5min, l5max))
                 : Math.Min(l1 + (4 * minIncrement), r(l5min, l5max));
             var values = Enumerable.Range(1, 5).Select(x => lerp(l1, l5, x)).ToArray();
-            var cost = Enumerable.Range(1, 5).Select(getCost).ToArray();
+            var cost = new int[5];
+            for (var i = 0; i < cost.Length; i++)
+            {
+                if (!TryGetCost(i + 1, out cost[i]))
+                    return null;
+            }
             return new StatRange(cost, values);
 
             float r(float a, float b) => MathF.Round(b < a ? rng.NextFloat(b, a) : rng.NextFloat(a, b), 2);
@@ -485,18 +553,25 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                 var t = (level - 1) / 4.0f;
                 return MathF.Round(a + ((b - a) * t), 2);
             }
-            int getCost(int level)
+            bool TryGetCost(int level, out int result)
             {
-                var value = table.GetValue(wp.Id, $"{property} cost/level {level}");
-                if (value != 0)
-                    return (int)value;
+                if (table.TryGetValue(wp.Id, $"{property} cost/level {level}", out var value))
+                {
+                    result = (int)value;
+                    return true;
+                }
 
                 var upgrade = wp.Modifiers
                     .OfType<IWeaponUpgrade>()
                     .FirstOrDefault(x => x.Kind == GetUpgradeKind(path));
-                if (upgrade != null)
-                    return Math.Max(0, upgrade.Cost[level - 1]);
-                return 0;
+                if (upgrade == null || upgrade.Cost.Length < level)
+                {
+                    result = default;
+                    return false;
+                }
+
+                result = Math.Max(0, upgrade.Cost[level - 1]);
+                return true;
             }
         }
 
@@ -874,7 +949,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             };
         }
 
-        private void RandomizePrices(Rng rng, WeaponStats wp, bool randomPrices)
+        private void RandomizePrices(Rng rng, WeaponStats wp)
         {
             foreach (var m in wp.Modifiers)
             {
@@ -1085,17 +1160,24 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
 
         public float GetValue(int wp, string property)
         {
-            if (!_colMap.TryGetValue(wp, out var columnIndex))
-                return 0;
+            return TryGetValue(wp, property, out var value) ? value : 0;
+        }
 
-            if (!_rowMap.TryGetValue(property, out var rowIndex))
-                return 0;
+        public bool TryGetValue(int wp, string property, out float value)
+        {
+            value = default;
+            if (!_colMap.TryGetValue(wp, out var columnIndex) ||
+                !_rowMap.TryGetValue(property, out var rowIndex))
+            {
+                return false;
+            }
 
             var cell = _cells[rowIndex][columnIndex];
             if (cell == "")
-                return 0;
+                return false;
 
-            return float.Parse(cell);
+            value = float.Parse(cell);
+            return true;
         }
 
         public static string GetPropertyName(WeaponUpgradePath path)
