@@ -186,6 +186,11 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
                 new InventoryModifier(),
                 new RecipeModifier(),
                 new MerchantShopModifier(),
+                // The AP post-pass owns the shop AFTER the base generator:
+                // "BioRand proposes, AP disposes" (D4). Keep it directly
+                // behind MerchantShopModifier; nothing later touches the
+                // shop user files.
+                new ApMerchantShopModifier(),
                 new WeaponModifier(),
                 new ItemModifier(),
                 new EventModifier(),
