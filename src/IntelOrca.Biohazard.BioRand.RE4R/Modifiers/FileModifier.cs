@@ -14,11 +14,14 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
         public override void Apply(ChainsawRandomizer randomizer, RandomizerLogger logger)
         {
             var fileService = randomizer.GetService<FileService>();
-            // The "Welcome to BioRand 2.0" note is flavour. Skip it only in MODE 1
-            // (apMode && !random-items), where the world must read as vanilla apart from the AP
-            // placements. Modes 2/3 are genuinely BioRand-randomized, so the note belongs there.
-            if (!randomizer.ApManifestConfiguration.Enabled ||
-                randomizer.GetConfigOption<bool>("random-items"))
+            // The note is now the AP getting-started guide, not BioRand flavour,
+            // so it belongs in every AP preset - including MODE 1 (apMode &&
+            // !random-items), whose players need the tutorial just as much. The
+            // old skip kept a flavour note out of the vanilla-reading Mode 1
+            // world; that reason no longer applies. Outside AP the fork is
+            // running as plain BioRand, where an Archipelago tutorial would make
+            // no sense, so it is placed only under AP.
+            if (randomizer.ApManifestConfiguration.Enabled)
                 PlaceWelcomeDocument();
             foreach (var placement in fileService.FilePlacements)
             {
@@ -39,37 +42,52 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                     Yaw = 45,
                     Content =
                         $"""
-                        <COLOR FFFF00>Welcome to BioRand 2.0</COLOR>
+                        <COLOR FFFF00>Resident Evil 4 - Archipelago</COLOR>
                         <PAGE>
                         Dear <COL FILE>{randomizer.User}</COL>,
 
-                        Welcome to the 2.0 version of the Resident Evil 4 remake Randomizer. I’m thrilled to see how popular this randomizer has become, and I’m deeply grateful for the incredible support I have received for it.
+                        Welcome to Resident Evil 4 in Archipelago. Your item pickups are now checks: collecting one sends an item to another player in the multiworld, and their finds send items to you - weapons, herbs, key items, anything.
 
-                        With this new version, there are lots of new exciting features to keep you on edge and surprise you with each seed.
+                        Items belonging to other players appear in the world as the Archipelago logo. Grab them like any other pickup; they go to their owner, not into your inventory.
                         <PAGE>
-                        <COLOR 00FFFF>Random events</COLOR>
-                        Each seed will have a number of events that occur. You may occasionally find yourself locked in a room or area forcing you to fight foes until the doors unlock.
+                        <COLOR 00FFFF>Finding your checks</COLOR>
 
-                        Keys will not always be where they normally are. Some will be held by a tough enemy nearby, others will be completely relocated. Keep your eyes open for files that provide clues.
-                        <PAGE>
-                        <COLOR 00FFFF>Rare legendary weapons</COLOR>
-                        
-                        Hidden within certain seeds are powerful, one-of-a-kind weapons. These weapons contain powerful memes and unique mechanics.
+                        Unchecked spots show a floating [AP] Marker with the distance, the chapter it belongs to, and how far above or below you it is.
 
-                        Gun rhymes with fun for a reason.
+                        The Guidance tab turns Markers on or off, sets how far away they appear, and can make them more detailed - up to naming the item you would be finding.
+
+                        The on-screen header always shows your area and how many checks you have found there.
                         <PAGE>
-                        This project wouldn’t have been possible without the help of some amazing contributors:
+                        <COLOR 00FFFF>When you get stuck</COLOR>
+
+                        Press Insert at any time to open the Archipelago window (this is REFramework's menu key).
+
+                        The Checklist tab lists every save point with how many checks are still waiting near it, and warps you there once you have visited it. The Hints tab spends hint points to reveal where an item is.
+
+                        Something's Wrong has recovery tools if a check refuses to send. Waiting on another player is normal in a multiworld: your next key item may be in someone else's game.
+                        <PAGE>
+                        <COLOR 00FFFF>Credits</COLOR>
+
+                        - The Archipelago project and its contributors, for the multiworld framework, protocol, and server.
+                        - praydog, for REFramework, the in-game scripting foundation.
+                        - black-sliver, for the Archipelago client binding (lua-apclientpp).
+                        - <COL FILE>CriminalENT</COL>, for the in-game repack and model swap that placed the Archipelago logo in the game.
+                        - <COL FILE>snowzzrra</COL>, for the Linux release.
+                        - chenstack, for Item Adder and Item Indicator, the foundations for multiworld item injection and the in-world Markers.
+                        - JumperDenfer, for the RE4 Warp Mod, the foundation for the typewriter warp system.
+                        - The Resident Evil modding community, for the tools and knowledge that made the world patches possible.
+                        <PAGE>
+                        <COLOR 00FFFF>The world patcher: BioRand</COLOR>
+
+                        Your seed's item placements are built by a fork of BioRand, by <COL FILE>IntelOrca</COL>, with contributions from:
 
                         - <COL FILE>7rayD</COL>
                         - <COL FILE>MightKusKus</COL>
                         - <COL FILE>Afkkun</COL>
                         - <COL FILE>Shinypockets</COL>
                         - <COL FILE>404runnotfound</COL>
-                        <PAGE>
-                        I hope this randomizer continues to surprise, challenge, and entertain you for many runs to come.
 
                         Thank you for playing!
-                        IntelOrca
                         """
                 });
             }
