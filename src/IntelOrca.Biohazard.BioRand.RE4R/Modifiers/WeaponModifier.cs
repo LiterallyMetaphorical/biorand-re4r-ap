@@ -196,6 +196,23 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                 {
                     RandomizePower(wp, pMain, pMain, pWinceValue, pBreakValue, pStoppingValue, pExplosion, pExplosionSensor);
                 }
+                else if (_invalidUpgradeDiagnostics.Add((wp.Id, WeaponUpgradeKind.Power)))
+                {
+                    // CanRandomizeUpgrade already said yes, so nothing has been
+                    // reported by this point - but power needs all four sub-stats
+                    // and any one of them coming back empty drops the lot. Left
+                    // unsaid, the weapon just keeps vanilla power in a seed that
+                    // asked for randomized stats, with nothing in the log to show
+                    // for it. Name the ones that failed.
+                    var missing = new List<string>();
+                    if (pDamage is not StatRange) missing.Add("damage");
+                    if (pWince is not StatRange) missing.Add("wince");
+                    if (pBreak is not StatRange) missing.Add("break");
+                    if (pStopping is not StatRange) missing.Add("stopping");
+                    logger.LogLine(
+                        $"Skipping weapon {wp.Id} ({wp.Name}) power randomization: " +
+                        $"no range for {string.Join(", ", missing)}. Power is left at its vanilla values.");
+                }
             }
 
             // if (RandomizeFromRanges(rng, wp, WeaponUpgradePath.PowerDamage) is StatRange pDamage)

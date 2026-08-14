@@ -366,36 +366,76 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
                 {
                     var template = stages
                         .SelectMany(x => x.Get<RszObjectNode>("_WeaponCustom").Get<RszArrayNode>("_Commons"))
-                        .FirstOrDefault(x => x.Get<int>("_CommonCustomCategory") == category)
-                        ?? throw new InvalidOperationException($"No valid main weapon custom template for category {category}.");
-                    return CloneRszData(RszSerializer.Deserialize<chainsaw.WeaponCustomUserdata.Common>(template)!);
+                        .FirstOrDefault(x => x.Get<int>("_CommonCustomCategory") == category);
+                    // Nothing in the template set carries this category. The XM96E1
+                    // has no critical-rate individual and no weapon to copy one
+                    // from, so requiring a template made the whole patch fail
+                    // rather than the one stat. A fresh instance is equivalent
+                    // here: every nested member of these generated types is
+                    // initialised at construction, and the caller resizes the
+                    // stage list to five and overwrites cost, info and params for
+                    // every level immediately after cloning - the template's own
+                    // contents never survive.
+                    return template is null
+                        ? new chainsaw.WeaponCustomUserdata.Common()
+                        : CloneRszData(RszSerializer.Deserialize<chainsaw.WeaponCustomUserdata.Common>(template)!);
                 }
 
                 chainsaw.WeaponCustomUserdata.Individual CloneMainIndividual(RszArrayNode stages, int category)
                 {
                     var template = stages
                         .SelectMany(x => x.Get<RszObjectNode>("_WeaponCustom").Get<RszArrayNode>("_Individuals"))
-                        .FirstOrDefault(x => x.Get<int>("_IndividualCustomCategory") == category)
-                        ?? throw new InvalidOperationException($"No valid main weapon custom template for category {category}.");
-                    return CloneRszData(RszSerializer.Deserialize<chainsaw.WeaponCustomUserdata.Individual>(template)!);
+                        .FirstOrDefault(x => x.Get<int>("_IndividualCustomCategory") == category);
+                    // Nothing in the template set carries this category. The XM96E1
+                    // has no critical-rate individual and no weapon to copy one
+                    // from, so requiring a template made the whole patch fail
+                    // rather than the one stat. A fresh instance is equivalent
+                    // here: every nested member of these generated types is
+                    // initialised at construction, and the caller resizes the
+                    // stage list to five and overwrites cost, info and params for
+                    // every level immediately after cloning - the template's own
+                    // contents never survive.
+                    return template is null
+                        ? new chainsaw.WeaponCustomUserdata.Individual()
+                        : CloneRszData(RszSerializer.Deserialize<chainsaw.WeaponCustomUserdata.Individual>(template)!);
                 }
 
                 chainsaw.WeaponDetailCustomUserdata.CommonCustom CloneDetailCategory(RszArrayNode stages, int category)
                 {
                     var template = stages
                         .SelectMany(x => x.Get<RszObjectNode>("_WeaponDetailCustom").Get<RszArrayNode>("_CommonCustoms"))
-                        .FirstOrDefault(x => x.Get<int>("_CommonCustomCategory") == category)
-                        ?? throw new InvalidOperationException($"No valid detail weapon custom template for category {category}.");
-                    return CloneRszData(RszSerializer.Deserialize<chainsaw.WeaponDetailCustomUserdata.CommonCustom>(template)!);
+                        .FirstOrDefault(x => x.Get<int>("_CommonCustomCategory") == category);
+                    // Nothing in the template set carries this category. The XM96E1
+                    // has no critical-rate individual and no weapon to copy one
+                    // from, so requiring a template made the whole patch fail
+                    // rather than the one stat. A fresh instance is equivalent
+                    // here: every nested member of these generated types is
+                    // initialised at construction, and the caller resizes the
+                    // stage list to five and overwrites cost, info and params for
+                    // every level immediately after cloning - the template's own
+                    // contents never survive.
+                    return template is null
+                        ? new chainsaw.WeaponDetailCustomUserdata.CommonCustom()
+                        : CloneRszData(RszSerializer.Deserialize<chainsaw.WeaponDetailCustomUserdata.CommonCustom>(template)!);
                 }
 
                 chainsaw.WeaponDetailCustomUserdata.IndividualCustom CloneDetailIndividual(RszArrayNode stages, int category)
                 {
                     var template = stages
                         .SelectMany(x => x.Get<RszObjectNode>("_WeaponDetailCustom").Get<RszArrayNode>("_IndividualCustoms"))
-                        .FirstOrDefault(x => x.Get<int>("_IndividualCustomCategory") == category)
-                        ?? throw new InvalidOperationException($"No valid detail weapon custom template for category {category}.");
-                    return CloneRszData(RszSerializer.Deserialize<chainsaw.WeaponDetailCustomUserdata.IndividualCustom>(template)!);
+                        .FirstOrDefault(x => x.Get<int>("_IndividualCustomCategory") == category);
+                    // Nothing in the template set carries this category. The XM96E1
+                    // has no critical-rate individual and no weapon to copy one
+                    // from, so requiring a template made the whole patch fail
+                    // rather than the one stat. A fresh instance is equivalent
+                    // here: every nested member of these generated types is
+                    // initialised at construction, and the caller resizes the
+                    // stage list to five and overwrites cost, info and params for
+                    // every level immediately after cloning - the template's own
+                    // contents never survive.
+                    return template is null
+                        ? new chainsaw.WeaponDetailCustomUserdata.IndividualCustom()
+                        : CloneRszData(RszSerializer.Deserialize<chainsaw.WeaponDetailCustomUserdata.IndividualCustom>(template)!);
                 }
 
                 RszObjectNode NormalizeXmMain(RszObjectNode node, RszArrayNode templateStages)
@@ -573,9 +613,26 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
                                 x._AttackUp._StoppingRates
                             })
                             .FirstOrDefault(x => x.Count > 0 && x[0]?._RateCurve != null)?[0]
-                            ?? throw new InvalidOperationException($"No valid XM curve template for {stat}.");
+                            ?? throw new RandomizerUserException(
+                                $"The weapon data has no usable {stat} curve to build the XM96E1 from. " +
+                                "This usually means the game files are a different version to the one BioRand expects.");
                         Resize(values, 5, () => CloneRszData(template));
+                        // Unlike the category templates above, a curve carries shape
+                        // data that is NOT overwritten here - only _BaseValue is - so
+                        // there is nothing sensible to invent when one is absent.
+                        // RandomizerUserException rather than InvalidOperationException:
+                        // this is a "your files are wrong" condition, and the launcher
+                        // classifies the two differently.
                         var baseValue = GetFloat(stat, 1);
+                        if (baseValue == 0)
+                        {
+                            // Every level is expressed as a multiple of level 1, so a
+                            // zero base makes the whole stat undefined. Dividing gives
+                            // Infinity or NaN, which serializes into the pak and turns
+                            // into a broken weapon in game rather than a failure here.
+                            throw new RandomizerUserException(
+                                $"The {stat} value at level 1 is zero, so the XM96E1's {stat} curve cannot be scaled from it.");
+                        }
                         for (var i = 0; i < 5; i++)
                             values[i]._BaseValue = GetFloat(stat, i + 1) / baseValue;
                     }
