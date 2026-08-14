@@ -6,10 +6,18 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
 {
     internal sealed class ApManifestConfiguration
     {
-        public static readonly ApManifestConfiguration Disabled = new(false, [], null, null);
+        public static readonly ApManifestConfiguration Disabled = new(false, [], null, null, null);
 
         public bool Enabled { get; }
         public IReadOnlyDictionary<Guid, ApPlacement> Placements { get; }
+
+        /// <summary>
+        /// The AP-aware merchant section (D4). Null when the manifest predates
+        /// the feature or the seed has no shop checks: the merchant post-pass
+        /// then does nothing at all. The launcher owns slot -> stand-in item
+        /// id assignment and the exclusion policy; the fork consumes both.
+        /// </summary>
+        public ApMerchantShopConfiguration? MerchantShop { get; }
 
         /// <summary>
         /// The complete event set Archipelago chose at generation time, as event
@@ -28,12 +36,14 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
         public string? EventDataHash { get; }
 
         private ApManifestConfiguration(bool enabled, Dictionary<Guid, ApPlacement> placements,
-            IReadOnlyList<string>? forcedEvents, string? eventDataHash)
+            IReadOnlyList<string>? forcedEvents, string? eventDataHash,
+            ApMerchantShopConfiguration? merchantShop)
         {
             Enabled = enabled;
             Placements = placements;
             ForcedEvents = forcedEvents;
             EventDataHash = eventDataHash;
+            MerchantShop = merchantShop;
         }
 
         public static ApManifestConfiguration FromJson(string? rawConfigurationJson)
@@ -49,8 +59,11 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
             var enabled = GetBoolean(root, "ap-mode");
             var forcedEvents = GetForcedEvents(root);
             var eventDataHash = GetString(root, "ap-event-data-hash");
+            var merchantShop = ApMerchantShopConfiguration.FromJson(root);
             if (forcedEvents != null && !enabled)
                 throw new RandomizerUserException("'ap-forced-events' requires 'ap-mode'.");
+            if (merchantShop != null && !enabled)
+                throw new RandomizerUserException("'ap-merchant-shop' requires 'ap-mode'.");
             if (!root.TryGetProperty("ap-placements", out var placementsElement))
             {
                 return enabled
@@ -70,7 +83,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
                     throw new RandomizerUserException($"Duplicate AP placement GUID '{placementProperty.Name}'.");
             }
 
-            return new ApManifestConfiguration(enabled, placements, forcedEvents, eventDataHash);
+            return new ApManifestConfiguration(enabled, placements, forcedEvents, eventDataHash, merchantShop);
         }
 
         // A placement is either the legacy bare item id (quantity 1) or an
