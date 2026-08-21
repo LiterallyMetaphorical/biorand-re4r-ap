@@ -75,6 +75,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             StripExcludedItems(shop, config, logger);
             var captionMsgIds = MintStandins(fileRepository, config, logger);
             AddCheckRows(shop, config, captionMsgIds, logger);
+            AddStockAdditions(shop, config, logger);
             logger.Pop();
 
             shop.Save(fileRepository);
@@ -274,11 +275,16 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                 }
                 row._UnlockSetting._UnlockFlag = Guid.Empty;
 
+                // DefaultStock stays 0 like every vanilla stocked item: the
+                // per-save stock pool is filled by the waypoint addition
+                // table (AddStockAdditions below), never by this field. With
+                // no addition the row never reaches the shelf at all - the
+                // live 2026-08-14 empty-shelf test.
                 row._StockSetting._Difficulty = 20;
                 row._StockSetting._EnableStockSetting = true;
                 row._StockSetting._EnableSelectCount = false;
                 row._StockSetting._MaxStock = 1;
-                row._StockSetting._DefaultStock = 1;
+                row._StockSetting._DefaultStock = 0;
 
                 row._SaleSetting._Settings.Clear();
 
@@ -299,6 +305,61 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                     $"Slot {slot.Index}: '{slot.DisplayName}' ({slot.PlayerName}, {slot.Classification})"
                     + $" | chapter {slot.UnlockChapter} | {price:n0} pesetas | stand-in {slot.StandinItemId}");
             }
+        }
+
+        private static void AddStockAdditions(
+            ChainsawMerchantShop shop,
+            ApMerchantShopConfiguration config,
+            RandomizerLogger logger)
+        {
+            if (config.Slots.Count == 0)
+                return;
+
+            // Stock-enabled rows draw their per-save shelf stock from the
+            // waypoint addition table, never from DefaultStock: every vanilla
+            // stocked item (First Aid Spray, rockets, Resources) starts at 0
+            // and is introduced by a +1 at a waypoint. Each check slot gets
+            // its single native unit at its own unlock waypoint; buying it
+            // then flips the row to the same SOLD OUT bookkeeping vanilla
+            // uses. Waypoint 1 is the first merchant, so chapter-1 slots land
+            // there - a shop row cannot exist before the first shop anyway.
+            var added = 0;
+            foreach (var slot in config.Slots)
+            {
+                var flagType = Math.Max(1, slot.UnlockChapter - 1);
+                var flagSetting = shop.StockAdditions._Settings
+                    .FirstOrDefault(x => x._FlagType == flagType);
+                if (flagSetting == null)
+                {
+                    flagSetting = new chainsaw.InGameShopStockAdditionSingleSetting
+                    {
+                        _FlagType = flagType,
+                    };
+                    shop.StockAdditions._Settings.Add(flagSetting);
+                }
+
+                var setting = flagSetting._Settings.FirstOrDefault();
+                if (setting == null)
+                {
+                    setting = new chainsaw.InGameShopStockAdditionSingleSetting.Setting
+                    {
+                        _Difficulty = 20,
+                    };
+                    flagSetting._Settings.Add(setting);
+                }
+
+                if (!setting._Datas.Any(x => x._AddItemId == slot.StandinItemId))
+                {
+                    setting._Datas.Add(new chainsaw.InGameShopStockAdditionSingleSetting.Data
+                    {
+                        _AddItemId = slot.StandinItemId,
+                        _AddCount = 1,
+                    });
+                    added++;
+                }
+            }
+
+            logger.LogLine($"Stocked {added} check slot(s) via waypoint additions");
         }
     }
 }
