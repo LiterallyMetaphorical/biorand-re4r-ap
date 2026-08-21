@@ -56,6 +56,16 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
         private const string ShopItemModelPathAo = "natives/stm/_anotherorder/appsystem/ui/userdata/ingameshopitemmodelsettinguserdata_ao.user.2";
         private const string ShopItemModelPath1st = "natives/stm/_chainsaw/appsystem/ui/userdata/ingameshopitemmodelsettinguserdata_1st.user.2";
         private const string ShopItemModelPath2nd = "natives/stm/_chainsaw/appsystem/ui/userdata/ingameshopitemmodelsettinguserdata_2nd.user.2";
+        // [Stand-in shop models] One minted main-campaign prefab shows the AP
+        // logo for every check row: the fuel canister's shop prefab is the
+        // donor frame (FlamethrowerPatch mints from the same template), and
+        // the mesh swap targets the logo that ap_placeholder_model.zip
+        // installs over sm75_304.
+        private const string ApCheckShopModelPrefabPath = "natives/stm/_chainsaw/appsystem/prefab/gui/ingameshop/itemmodel/ingameshop_itemmodel_ap_check_00.pfb.17";
+        private const string ApCheckShopModelPrefabRef = "_chainsaw/appsystem/prefab/gui/ingameshop/itemmodel/ingameshop_itemmodel_ap_check_00.pfb";
+        private const string ShopModelDonorPrefabPath = "natives/stm/_chainsaw/appsystem/prefab/gui/ingameshop/itemmodel/ingameshop_itemmodel_sm70_500_00.pfb.17";
+        private const string ApLogoMeshPath = "_chainsaw/environment/sm/sm7x/sm75/sm75_304/sm75_304_00.mesh";
+        private const string ApLogoMaterialPath = "_chainsaw/environment/sm/sm7x/sm75/sm75_304/sm75_304_00_mat.mdf2";
         private const string ItemNameMsgPath = "natives/stm/_chainsaw/message/mes_main_item/ch_mes_main_item_name.msg.22";
         private const string ItemCaptionMsgPath = "natives/stm/_chainsaw/message/mes_main_item/ch_mes_main_item_caption.msg.22";
 
@@ -73,9 +83,12 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
 
             logger.Push("AP merchant shop");
             StripExcludedItems(shop, config, logger);
-            var captionMsgIds = MintStandins(fileRepository, config, logger);
-            AddCheckRows(shop, config, captionMsgIds, logger);
+            var captionRng = randomizer.GetRng("modifier/apmerchantcaption");
+            var rowCaptionMsgIds = MintRows(fileRepository, config, captionRng, logger);
+            BakeCheckText(fileRepository, config, logger);
+            AddCheckRows(shop, config, rowCaptionMsgIds, logger);
             AddStockAdditions(shop, config, logger);
+            RestockStaples(shop, config, logger);
             logger.Pop();
 
             shop.Save(fileRepository);
@@ -98,16 +111,58 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                     .Any(x => x._Price._PurchasePrice > 0);
                 if (!purchasable)
                     continue;
-                // No already-condition-4 skip here: a veteran system save
-                // counts a vanilla bonus gun as obtained, so its stock row is
-                // LIVE for that player (live 2026-08-16: pooled Handcannon
-                // buyable at 50k on a fresh AP save). Overwriting the unlock
-                // fields parks the row for everyone.
+                // Belt: the obtained-once gate hides ordinary pool weapons.
                 shopItem._UnlockSetting._UnlockCondition = 4;
                 shopItem._UnlockSetting._UnlockFlag = Guid.Empty;
                 shopItem._UnlockSetting._SpCondition = 1;
                 shopItem._SaleSetting._Settings.Clear();
                 logger.LogLine($"Pool item {shopItem._ItemId} parked behind the obtained-once gate");
+            }
+
+            // Braces: the gate above governs ordinary weapons only. The bonus
+            // DLC guns (Handcannon, Chicago Sweeper) are entitlement-driven, so
+            // the unlock flag never applied to them and they stayed on the
+            // shelf at 50,000 on a BRAND NEW save while Killer7, an ordinary
+            // pool gun, hid correctly (live 2026-08-16). Stock is not the gate
+            // either: both were sitting there reading zero. Taking the id out
+            // of the purchase category is the only answer that does not depend
+            // on which DLC the player's account owns. The Items row stays, so
+            // selling the gun still works if the multiworld hands it over.
+            foreach (var categorySetting in shop.Categories._Settings)
+            {
+                var removed = categorySetting._Datas.RemoveAll(
+                    x => config.ExcludedItemIds.Contains(x._ItemId));
+                if (removed > 0)
+                {
+                    logger.LogLine(
+                        $"Removed {removed} pool item(s) from buy category {categorySetting._Category}");
+                }
+            }
+
+            // The category strip clears the real tabs but NOT the ALL listing,
+            // which is built from shop.Items rather than by unioning the
+            // categories (confirmed live 2026-08-17: the Handcannon vanished
+            // from every weapon tab and stayed purchasable at 50,000 under
+            // ALL). The Items row has to stay so selling still works, so make
+            // it unbuyable instead: -1 is the same "not for sale" price the AP
+            // placeholder already ships with.
+            var unpriced = 0;
+            foreach (var row in shop.Items._Datas)
+            {
+                if (!config.ExcludedItemIds.Contains(row._ItemId))
+                    continue;
+                foreach (var priceSetting in row._PriceSettings)
+                {
+                    if (priceSetting._Price is { } price && price._PurchasePrice >= 0)
+                    {
+                        price._PurchasePrice = -1;
+                        unpriced++;
+                    }
+                }
+            }
+            if (unpriced > 0)
+            {
+                logger.LogLine($"Priced {unpriced} pool row(s) at -1 so the ALL tab cannot sell them");
             }
 
             foreach (var stockAddition in shop.StockAdditions._Settings)
@@ -130,16 +185,35 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             }
         }
 
-        private Dictionary<int, Guid> MintStandins(
+        /// <summary>
+        /// Mint the SHELF: one working item per row id, from the placeholder
+        /// recipe. Rows are generic now - a row does not belong to a check, it
+        /// displays whichever check the mod puts on it - so the baked text is
+        /// only the baseline the shelf shows before the mod registers its
+        /// runtime overwrite. BakeCheckText writes the real per-check text.
+        /// </summary>
+        // 1 in 4096, the shiny rate, per ROW. A seed almost never has one, but
+        // across everyone playing somebody eventually opens the buy tab and
+        // finds it. Community joke, honoured at Cam's request 2026-08-17: the
+        // Archipelago logo model is a string of coloured beads, and somebody
+        // said the quiet part out loud.
+        private const int BeadsOneIn = 4096;
+        private static readonly string BeadsCaption =
+            "Looks like anal beads of some sort." + "\r\n"
+            + "Might be worth something to someone." + "\r\n"
+            + "-Solidus Snake 08/17/2026";
+
+        private Dictionary<int, Guid> MintRows(
             FileRepository fileRepository,
             ApMerchantShopConfiguration config,
+            Rng rng,
             RandomizerLogger logger)
         {
             var result = new Dictionary<int, Guid>();
-            if (config.Slots.Count == 0)
+            if (config.Rows.Count == 0)
                 return result;
 
-            var slotItemIds = config.Slots.Select(x => x.StandinItemId).ToArray();
+            var slotItemIds = config.Rows.Select(x => x.ItemId).ToArray();
 
             // The placeholder recipe, once per slot id: definition, message
             // setting, treasure GUI resource, shop model settings. Add-if-
@@ -150,33 +224,157 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             CopyAoEntries(fileRepository, slotItemIds, ItemMessagePathAo, [ItemMessagePathMain], "_Settings", "_ItemId");
             CopyAoEntries(fileRepository, slotItemIds, KeyTreasureResourcePathAo, [KeyTreasureResourcePathMain], "_Settings", "_ItemId");
             CopyAoEntries(fileRepository, slotItemIds, ShopItemModelPathAo, [ShopItemModelPath1st, ShopItemModelPath2nd], "_Datas", "_ItemId");
+            RepointStandinShopModels(fileRepository, slotItemIds, logger);
 
-            // Per-slot name + caption: the real multiworld item and its
-            // owner, baked into the main item message files at patch time.
+            // Baseline text per row. The mod overwrites both at runtime the
+            // moment it knows which check the row is showing, so this is what
+            // the shelf reads for the first frame and if the mod is absent.
             var itemMessage = fileRepository.DeserializeUserFile<chainsaw.ItemMessageIdSettingUserdata>(ItemMessagePathMain);
             var nameBuilder = fileRepository.GetMsgFile(ItemNameMsgPath).ToBuilder();
             var captionBuilder = fileRepository.GetMsgFile(ItemCaptionMsgPath).ToBuilder();
-            foreach (var slot in config.Slots)
+            foreach (var row in config.Rows)
             {
-                var setting = itemMessage._Settings.FirstOrDefault(x => x._ItemId == slot.StandinItemId)
+                var setting = itemMessage._Settings.FirstOrDefault(x => x._ItemId == row.ItemId)
                     ?? throw new RandomizerUserException(
-                        $"Shop slot {slot.Index}: stand-in item {slot.StandinItemId} has no item message setting to repoint.");
+                        $"Shop row {row.ItemId} has no item message setting to repoint.");
 
-                var caption = slot.Remote
-                    ? $"{slot.PlayerName}'s item, found in your world.\r\nBuying it sends it to them and refunds\r\na gemstone of equal value."
-                    : "Your own item, held by the merchant.\r\nBuying it delivers it to you.";
-                var nameMsgId = nameBuilder.Create(slot.DisplayName).Guid;
-                var captionMsgId = captionBuilder.Create(caption).Guid;
+                var nameMsgId = nameBuilder.Create("[AP] Archipelago Check").Guid;
+                var rolledBeads = rng.Next(0, BeadsOneIn) == 0;
+                if (rolledBeads)
+                {
+                    logger.LogLine($"Row {row.ItemId} rolled the 1-in-{BeadsOneIn} caption");
+                }
+                var captionMsgId = captionBuilder
+                    // The shop row's OWN caption is the only one that reaches
+                    // the buy panel - the per-check text baked below rides the
+                    // item-message channel, which this panel does not read. So
+                    // this one string is what every check row says. It echoes
+                    // the refund toast's "fellow stranger" wording so the
+                    // merchant sounds like one character across surfaces.
+                    .Create(rolledBeads
+                        ? BeadsCaption
+                        : "Not from this village, nor this world.\r\nThe merchant is holding it for a stranger.")
+                    .Guid;
                 setting._NameMsgId = nameMsgId;
                 setting._CaptionMsgId = captionMsgId;
-                result[slot.StandinItemId] = captionMsgId;
+                result[row.ItemId] = captionMsgId;
             }
             fileRepository.SerializeUserFile(ItemMessagePathMain, itemMessage);
             fileRepository.SetMsgFile(ItemNameMsgPath, nameBuilder.Build());
             fileRepository.SetMsgFile(ItemCaptionMsgPath, captionBuilder.Build());
 
-            logger.LogLine($"Minted {config.Slots.Count} stand-in item(s) from the placeholder recipe");
+            logger.LogLine($"Minted {config.Rows.Count} shelf row(s) from the placeholder recipe");
             return result;
+        }
+
+        /// <summary>
+        /// Bake every CHECK's name and caption into the message files, at the
+        /// GUIDs the launcher assigned. Nothing points at these entries in the
+        /// pak; the mod points a row at them at runtime when that row starts
+        /// showing that check. Strings are free, so every check gets its text
+        /// up front rather than the runtime inventing any.
+        ///
+        /// A check that carries an engine item id is one of the player's OWN
+        /// RE4R items, and the mod dresses that row as the real item - its own
+        /// name, caption, icon and model. So it gets no [AP] tag here: the
+        /// baked text is its fallback, and the fallback should already read
+        /// the way the row is going to look.
+        /// </summary>
+        private static void BakeCheckText(
+            FileRepository fileRepository,
+            ApMerchantShopConfiguration config,
+            RandomizerLogger logger)
+        {
+            if (config.Slots.Count == 0)
+                return;
+
+            var nameBuilder = fileRepository.GetMsgFile(ItemNameMsgPath).ToBuilder();
+            var captionBuilder = fileRepository.GetMsgFile(ItemCaptionMsgPath).ToBuilder();
+            var tagged = 0;
+            foreach (var slot in config.Slots)
+            {
+                // The 2D icon is code-derived from the item id, so a stand-in
+                // row cannot mark itself as an AP check with its picture - the
+                // name does it, in the same [AP] vocabulary the world markers
+                // use (Cam, 2026-08-16). A row wearing a real item needs no
+                // such marking, because it IS that item.
+                var wearsRealItem = !slot.Remote && slot.ItemId > 0;
+                var name = wearsRealItem ? slot.DisplayName : $"[AP] {slot.DisplayName}";
+                if (!wearsRealItem)
+                    tagged++;
+
+                var caption = slot.Remote
+                    ? $"{slot.PlayerName}'s item, found in your world.\r\nBuying it sends it to them and refunds\r\na gemstone of equal value."
+                    : "Your own item, held by the merchant.\r\nBuying it delivers it to you.";
+
+                nameBuilder.Create(slot.NameMsgGuid, slot.Identity, name);
+                captionBuilder.Create(slot.CaptionMsgGuid, slot.Identity + ":caption", caption);
+            }
+            fileRepository.SetMsgFile(ItemNameMsgPath, nameBuilder.Build());
+            fileRepository.SetMsgFile(ItemCaptionMsgPath, captionBuilder.Build());
+
+            logger.LogLine(
+                $"Baked text for {config.Slots.Count} check(s); {tagged} wear the [AP] tag, "
+                + $"{config.Slots.Count - tagged} wear their real item's name");
+        }
+
+        // The cloned setting entries inherit the placeholder's Separate Ways
+        // prefab: its transform frames the original accessory, and an
+        // _anotherorder prefab streams unreliably in Leon's campaign, so the
+        // AP model floated over the tab bar and needed a hover-away to appear
+        // at all (live 2026-08-16). Mint one main-campaign prefab instead -
+        // the fuel canister's donor frame with its mesh swapped to the AP
+        // logo - and point every stand-in row at it.
+        private static void RepointStandinShopModels(
+            FileRepository fileRepository,
+            IReadOnlyList<int> slotItemIds,
+            RandomizerLogger logger)
+        {
+            var donor = fileRepository.GetFile(ShopModelDonorPrefabPath)
+                ?? throw new RandomizerUserException(
+                    $"AP merchant shop: donor shop prefab missing: '{ShopModelDonorPrefabPath}'.");
+            fileRepository.SetFile(ApCheckShopModelPrefabPath, donor);
+
+            fileRepository.ModifyPfbFile(ApCheckShopModelPrefabPath, scene =>
+            {
+                var gameObjectTarget = scene.Children.OfType<RszGameObject>().FirstOrDefault()!;
+                gameObjectTarget = gameObjectTarget.WithName("InGameShop_ItemModel_ap_check_00");
+                scene = scene.UpdateGameObject(gameObjectTarget);
+                return scene;
+            });
+
+            fileRepository.ModifyPfbFile(ApCheckShopModelPrefabPath, scene =>
+            {
+                var gameObjectP1 = scene.Children.OfType<RszGameObject>().FirstOrDefault()!;
+                var gameObjectTarget = gameObjectP1.Children.OfType<RszGameObject>().FirstOrDefault()!;
+                var component = gameObjectTarget.FindComponent("via.render.Mesh")!;
+                component = component
+                    .Set("Mesh", new RszResourceNode(ApLogoMeshPath))
+                    .Set("Material", new RszResourceNode(ApLogoMaterialPath));
+                gameObjectTarget = gameObjectTarget.AddOrUpdateComponent(component);
+                gameObjectP1 = gameObjectP1.AddOrUpdateChild(gameObjectTarget);
+                scene = scene.UpdateGameObject(gameObjectP1);
+                return scene;
+            });
+
+            var slotIdSet = slotItemIds.ToHashSet();
+            foreach (var path in new[] { ShopItemModelPath1st, ShopItemModelPath2nd })
+            {
+                fileRepository.ModifyUserFile(path, root =>
+                {
+                    var items = root.Get<RszArrayNode>("_Datas");
+                    for (var i = 0; i < items.Length; i++)
+                    {
+                        var node = items[i];
+                        if (!slotIdSet.Contains(node.Get<int>("_ItemId")))
+                            continue;
+                        items = items.SetItem(i, node.Set("_Prefab.Path", ApCheckShopModelPrefabRef));
+                    }
+                    return root.Set("_Datas", items);
+                });
+            }
+
+            logger.LogLine($"Shop model: {slotItemIds.Count} stand-in row(s) point at the minted AP prefab");
         }
 
         private static void CopyAoEntries(
@@ -223,7 +421,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             Dictionary<int, Guid> captionMsgIds,
             RandomizerLogger logger)
         {
-            if (config.Slots.Count == 0)
+            if (config.Rows.Count == 0)
                 return;
 
             const int CheckRowCategory = 3;
@@ -232,16 +430,16 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                 ? 4000
                 : category._Datas.Max(x => x._SortPriority) + 10;
 
-            foreach (var slot in config.Slots.OrderBy(x => x.Index))
+            foreach (var shelfRow in config.Rows)
             {
-                var price = config.TierPrices[slot.Classification];
+                var price = shelfRow.Price;
 
-                var row = shop.Items._Datas.FirstOrDefault(x => x._ItemId == slot.StandinItemId);
+                var row = shop.Items._Datas.FirstOrDefault(x => x._ItemId == shelfRow.ItemId);
                 if (row == null)
                 {
                     row = new chainsaw.InGameShopItemSettingUserdata.Data()
                     {
-                        _ItemId = slot.StandinItemId,
+                        _ItemId = shelfRow.ItemId,
                     };
                     shop.Items._Datas.Add(row);
                 }
@@ -259,22 +457,15 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                     }
                 ];
 
-                // Chapter 1 rows follow MerchantShopModifier's proven
-                // "unlock at first chapter" shape (no condition at all);
-                // later rows ride the cumulative chapter waypoints. Both
-                // shapes never expire and carry no sale windows.
-                if (slot.UnlockChapter <= 1)
-                {
-                    row._UnlockSetting._UnlockCondition = 0;
-                    row._UnlockSetting._SpCondition = 0;
-                    row._UnlockSetting._UnlockTiming = 0;
-                }
-                else
-                {
-                    row._UnlockSetting._UnlockCondition = 2;
-                    row._UnlockSetting._SpCondition = 0;
-                    row._UnlockSetting._UnlockTiming = slot.UnlockChapter - 1;
-                }
+                // Every row unlocks at the first chapter and never expires,
+                // following MerchantShopModifier's proven "no condition at
+                // all" shape. Rows no longer carry a chapter of their own:
+                // WHEN a check becomes buyable is decided by the mod, which
+                // only shelves a row once it has a released check to show.
+                // Putting a chapter gate here as well would double-gate it.
+                row._UnlockSetting._UnlockCondition = 0;
+                row._UnlockSetting._SpCondition = 0;
+                row._UnlockSetting._UnlockTiming = 0;
                 row._UnlockSetting._UnlockFlag = Guid.Empty;
 
                 // DefaultStock stays 0 like every vanilla stocked item: the
@@ -290,23 +481,215 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
 
                 row._SaleSetting._Settings.Clear();
 
-                if (captionMsgIds.TryGetValue(slot.StandinItemId, out var captionMsgId))
+                if (captionMsgIds.TryGetValue(shelfRow.ItemId, out var captionMsgId))
                     row._CaptionSetting._CaptionMsgId = captionMsgId;
 
-                if (category != null && !category._Datas.Any(x => x._ItemId == slot.StandinItemId))
+                if (category != null && !category._Datas.Any(x => x._ItemId == shelfRow.ItemId))
                 {
                     category._Datas.Add(new chainsaw.InGameShopPurchaseCategorySingleSetting.Data()
                     {
-                        _ItemId = slot.StandinItemId,
+                        _ItemId = shelfRow.ItemId,
                         _SortPriority = nextPriority,
                     });
                     nextPriority += 10;
                 }
 
                 logger.LogLine(
-                    $"Slot {slot.Index}: '{slot.DisplayName}' ({slot.PlayerName}, {slot.Classification})"
-                    + $" | chapter {slot.UnlockChapter} | {price:n0} pesetas | stand-in {slot.StandinItemId}");
+                    $"Row {shelfRow.ItemId}: {shelfRow.Classification} at {price:n0} pesetas");
             }
+
+            var byTier = string.Join(", ", config.Rows
+                .GroupBy(x => x.Classification, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(x => $"{x.Count()} {x.Key}"));
+            logger.LogLine(
+                $"Shelf is {config.Rows.Count} row(s) ({byTier}) carrying {config.Slots.Count} check(s)");
+        }
+
+        /// <summary>
+        /// Put a baseline consumable supply back on the shelf.
+        ///
+        /// The AP rows took the buy tab away from healing and crafting. Most
+        /// of that supply moved into the multiworld, but the pool delivers on
+        /// the multiworld's clock rather than the player's, so the shelf keeps
+        /// a small reliable stock as a safety net.
+        ///
+        /// ENSURE semantics throughout, never overwrite: a staple the shop
+        /// already sells keeps its vanilla price and only has its stock topped
+        /// up, and MaxStock is only ever raised. That is what makes this pass
+        /// safe without first knowing exactly what the base shop carries, and
+        /// idempotent if it ever runs twice over the same data.
+        /// </summary>
+        private static void RestockStaples(
+            ChainsawMerchantShop shop,
+            ApMerchantShopConfiguration config,
+            RandomizerLogger logger)
+        {
+            if (config.Staples.Count == 0)
+                return;
+
+            // Every chapter waypoint restocks, so a run-long supply is
+            // PerChapter x this. Vanilla's waypoint flags run 0..15.
+            const int restockWaypoints = 16;
+            int[] allDifficulties = [10, 20, 30, 40];
+            const int ConsumableCategory = 3;
+            var category = shop.Categories._Settings.FirstOrDefault(x => x._Category == ConsumableCategory);
+            var nextPriority = category == null || category._Datas.Count == 0
+                ? 1000
+                : category._Datas.Max(x => x._SortPriority) + 10;
+
+            var minted = 0;
+            var kept = 0;
+            var priced = 0;
+            foreach (var staple in config.Staples)
+            {
+                var row = shop.Items._Datas.FirstOrDefault(x => x._ItemId == staple.ItemId);
+                if (row == null)
+                {
+                    row = new chainsaw.InGameShopItemSettingUserdata.Data()
+                    {
+                        _ItemId = staple.ItemId,
+                    };
+                    shop.Items._Datas.Add(row);
+                    row._PriceSettings =
+                    [
+                        new chainsaw.gui.shop.ItemPriceSetting()
+                        {
+                            _Difficulty = 20,
+                            _Price = new chainsaw.gui.shop.ItemPrice()
+                            {
+                                _PurchasePrice = staple.Price,
+                                _SellingPrice = 0,
+                            }
+                        }
+                    ];
+                    row._UnlockSetting._UnlockCondition = 0;
+                    row._UnlockSetting._SpCondition = 0;
+                    row._UnlockSetting._UnlockTiming = 0;
+                    row._UnlockSetting._UnlockFlag = Guid.Empty;
+                    row._SaleSetting._Settings.Clear();
+                    minted++;
+                }
+                else
+                {
+                    // The row exists, but nearly every consumable is SELL-ONLY:
+                    // the catalog entry is there so the player can sell herbs,
+                    // with _PurchasePrice -1. Stock and categories mean nothing
+                    // while a row is not purchasable, which is exactly how the
+                    // restock landed in the pak and never reached the shelf -
+                    // dumped 2026-08-17, every staple read catalog 1, category
+                    // 1, stock 64, and none of them were on the buy tab.
+                    var alreadyForSale = row._PriceSettings
+                        .Any(x => x._Price._PurchasePrice > 0);
+                    if (!alreadyForSale)
+                    {
+                        if (row._PriceSettings.Count == 0)
+                        {
+                            row._PriceSettings =
+                            [
+                                new chainsaw.gui.shop.ItemPriceSetting()
+                                {
+                                    _Difficulty = 20,
+                                    _Price = new chainsaw.gui.shop.ItemPrice()
+                                    {
+                                        _PurchasePrice = staple.Price,
+                                        _SellingPrice = 0,
+                                    }
+                                }
+                            ];
+                        }
+                        else
+                        {
+                            // Leave _SellingPrice alone - selling herbs is
+                            // vanilla behaviour and none of our business.
+                            foreach (var priceSetting in row._PriceSettings)
+                            {
+                                if (priceSetting._Price._PurchasePrice <= 0)
+                                {
+                                    priceSetting._Price._PurchasePrice = staple.Price;
+                                }
+                            }
+                        }
+                        priced++;
+                    }
+                    // And it has to be unlocked from the start, or the buy tab
+                    // never lists it however much stock it has.
+                    row._UnlockSetting._UnlockCondition = 0;
+                    row._UnlockSetting._SpCondition = 0;
+                    row._UnlockSetting._UnlockTiming = 0;
+                    row._UnlockSetting._UnlockFlag = Guid.Empty;
+                    row._SaleSetting._Settings.Clear();
+                    kept++;
+                }
+
+                // Stock has to be enabled and the ceiling has to clear a whole
+                // run's additions, or the later ones are quietly clamped away.
+                var ceiling = staple.PerChapter * restockWaypoints;
+                row._StockSetting._Difficulty = 20;
+                row._StockSetting._EnableStockSetting = true;
+                row._StockSetting._EnableSelectCount = true;
+                row._StockSetting._MaxStock = Math.Max(row._StockSetting._MaxStock, ceiling);
+
+                if (category != null && !category._Datas.Any(x => x._ItemId == staple.ItemId))
+                {
+                    category._Datas.Add(new chainsaw.InGameShopPurchaseCategorySingleSetting.Data()
+                    {
+                        _ItemId = staple.ItemId,
+                        _SortPriority = nextPriority,
+                    });
+                    nextPriority += 10;
+                }
+
+                for (var flagType = 0; flagType < restockWaypoints; flagType++)
+                {
+                    var flagSetting = shop.StockAdditions._Settings
+                        .FirstOrDefault(x => x._FlagType == flagType);
+                    if (flagSetting == null)
+                    {
+                        flagSetting = new chainsaw.InGameShopStockAdditionSingleSetting
+                        {
+                            _FlagType = flagType,
+                        };
+                        shop.StockAdditions._Settings.Add(flagSetting);
+                    }
+
+                    foreach (var difficulty in allDifficulties)
+                    {
+                        var setting = flagSetting._Settings.FirstOrDefault(x => x._Difficulty == difficulty);
+                        if (setting == null)
+                        {
+                            setting = new chainsaw.InGameShopStockAdditionSingleSetting.Setting
+                            {
+                                _Difficulty = difficulty,
+                            };
+                            flagSetting._Settings.Add(setting);
+                        }
+
+                        // Top up rather than add a second entry: an existing
+                        // vanilla addition already supplies some of this.
+                        var existing = setting._Datas.FirstOrDefault(x => x._AddItemId == staple.ItemId);
+                        if (existing == null)
+                        {
+                            setting._Datas.Add(new chainsaw.InGameShopStockAdditionSingleSetting.Data
+                            {
+                                _AddItemId = staple.ItemId,
+                                _AddCount = staple.PerChapter,
+                            });
+                        }
+                        else
+                        {
+                            existing._AddCount = Math.Max(existing._AddCount, staple.PerChapter);
+                        }
+                    }
+                }
+            }
+
+            logger.LogLine(
+                $"Restocked {config.Staples.Count} staple(s) at every chapter: "
+                + $"{minted} new row(s), {kept} existing row(s) reused, "
+                + $"{priced} of those were sell-only and are now purchasable");
+            logger.LogLine(
+                "Staples: " + string.Join(", ", config.Staples.Select(x => $"{x.Name} x{x.PerChapter}/chapter")));
         }
 
         private static void AddStockAdditions(
@@ -314,16 +697,22 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             ApMerchantShopConfiguration config,
             RandomizerLogger logger)
         {
-            if (config.Slots.Count == 0)
+            if (config.Rows.Count == 0)
                 return;
 
             // Stock-enabled rows draw their per-save shelf stock from the
             // waypoint addition table, never from DefaultStock: every vanilla
             // stocked item (First Aid Spray, rockets, Resources) starts at 0
-            // and is introduced by a +1 at a waypoint. Each check slot gets
-            // its single native unit at its own unlock waypoint; buying it
-            // then flips the row to the same SOLD OUT bookkeeping vanilla
-            // uses.
+            // and is introduced by a +1 at a waypoint. Without an addition a
+            // row never reaches the shelf at all, which is exactly the live
+            // 2026-08-14 empty-shelf failure.
+            //
+            // Every row now takes its +1 at waypoint 0 (campaign start),
+            // because a row is no longer tied to a chapter. The MOD owns which
+            // rows are actually stocked from there: it reduces a row to zero
+            // when it has no released check to show and restores it when it
+            // does, reconciled from server truth on connect and on shop open.
+            // Chapter pacing lives in that reconciler, not in the pak.
             //
             // _FlagType is chainsaw.gui.shop.InGameShopUpdateFlagType: enum 0
             // (cp10_chp1_1_00) fires at campaign start, enum N-1 fires
@@ -340,9 +729,9 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             // happened to sit first.
             int[] allDifficulties = [10, 20, 30, 40];
             var added = 0;
-            foreach (var slot in config.Slots)
+            foreach (var shelfRow in config.Rows)
             {
-                var flagType = Math.Clamp(slot.UnlockChapter - 1, 0, 15);
+                const int flagType = 0;
                 var flagSetting = shop.StockAdditions._Settings
                     .FirstOrDefault(x => x._FlagType == flagType);
                 if (flagSetting == null)
@@ -366,11 +755,11 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                         flagSetting._Settings.Add(setting);
                     }
 
-                    if (!setting._Datas.Any(x => x._AddItemId == slot.StandinItemId))
+                    if (!setting._Datas.Any(x => x._AddItemId == shelfRow.ItemId))
                     {
                         setting._Datas.Add(new chainsaw.InGameShopStockAdditionSingleSetting.Data
                         {
-                            _AddItemId = slot.StandinItemId,
+                            _AddItemId = shelfRow.ItemId,
                             _AddCount = 1,
                         });
                         added++;
@@ -378,7 +767,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                 }
             }
 
-            logger.LogLine($"Stocked {added} check slot addition(s) across difficulties via waypoint flags");
+            logger.LogLine($"Stocked {added} shelf row addition(s) across difficulties at campaign start");
         }
     }
 }

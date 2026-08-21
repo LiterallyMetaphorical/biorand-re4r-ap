@@ -6,34 +6,49 @@ using System.Text.Json;
 namespace IntelOrca.Biohazard.BioRand.RE4R
 {
     /// <summary>
-    /// The "ap-merchant-shop" manifest section (D4, AP-aware merchant).
+    /// The "ap-merchant-shop" manifest section (D4, AP-aware merchant, with
+    /// slot rotation).
     ///
-    /// The launcher writes it from the apworld's merchant_shop slot_data plus
-    /// its own scout of each slot's contents:
+    /// The launcher writes it from the apworld's merchant_shop slot_data:
     ///   - excluded-item-ids: engine item ids the shop must never SELL this
     ///     seed (the multiworld pool's unique items - the weapons and the
     ///     Biosensor Scope class). Rows keep their sell prices; purchasable
     ///     rows are parked behind the obtained-once gate instead.
     ///   - tiers: classification -> peseta price (the credit-check economy;
     ///     refund gem ids ride the launcher -> mod room file, not this).
-    ///   - slots: one entry per shop check, already resolved to a stand-in
-    ///     engine item id by the launcher (the fork consumes ids blindly so
-    ///     the id table has exactly one owner).
+    ///   - rows: the SHELF. One catalog row per entry, each with a FIXED tier
+    ///     price. There are at most twenty because that is how many usable
+    ///     stand-in ids exist, and they are a display window, not a home.
+    ///   - slots: every CHECK in the room, which routinely outnumbers the
+    ///     rows. The mod decides at runtime which check a row is showing, and
+    ///     only ever puts a check on a row of its own classification, which is
+    ///     what lets the price live in the pak.
+    ///
+    /// Each check also carries the message GUIDs the launcher assigned it. The
+    /// fork bakes its name and caption at exactly those GUIDs, so the mod can
+    /// point a row at that text at runtime without either side inventing
+    /// strings or reporting anything back.
     /// </summary>
     internal sealed class ApMerchantShopConfiguration
     {
         public IReadOnlySet<int> ExcludedItemIds { get; }
         public IReadOnlyDictionary<string, int> TierPrices { get; }
+        public IReadOnlyList<ApMerchantShopRow> Rows { get; }
         public IReadOnlyList<ApMerchantShopSlot> Slots { get; }
+        public IReadOnlyList<ApMerchantStaple> Staples { get; }
 
         private ApMerchantShopConfiguration(
             IReadOnlySet<int> excludedItemIds,
             IReadOnlyDictionary<string, int> tierPrices,
-            IReadOnlyList<ApMerchantShopSlot> slots)
+            IReadOnlyList<ApMerchantShopRow> rows,
+            IReadOnlyList<ApMerchantShopSlot> slots,
+            IReadOnlyList<ApMerchantStaple> staples)
         {
             ExcludedItemIds = excludedItemIds;
             TierPrices = tierPrices;
+            Rows = rows;
             Slots = slots;
+            Staples = staples;
         }
 
         public static ApMerchantShopConfiguration? FromJson(JsonElement root)
@@ -76,6 +91,17 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
                 }
             }
 
+            var rows = new List<ApMerchantShopRow>();
+            if (element.TryGetProperty("rows", out var rowsElement))
+            {
+                if (rowsElement.ValueKind != JsonValueKind.Array)
+                    throw new RandomizerUserException("'rows' must be a JSON array.");
+                foreach (var rowElement in rowsElement.EnumerateArray())
+                {
+                    rows.Add(ParseRow(rowElement));
+                }
+            }
+
             var slots = new List<ApMerchantShopSlot>();
             if (element.TryGetProperty("slots", out var slotsElement))
             {
@@ -87,40 +113,162 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
                 }
             }
 
-            var duplicateStandins = slots
-                .GroupBy(x => x.StandinItemId)
+            var staples = new List<ApMerchantStaple>();
+            if (element.TryGetProperty("staples", out var staplesElement))
+            {
+                if (staplesElement.ValueKind != JsonValueKind.Array)
+                    throw new RandomizerUserException("'staples' must be a JSON array.");
+                foreach (var stapleElement in staplesElement.EnumerateArray())
+                {
+                    staples.Add(ParseStaple(stapleElement));
+                }
+            }
+
+            Validate(excluded, tierPrices, rows, slots, staples);
+            return new ApMerchantShopConfiguration(excluded, tierPrices, rows, slots, staples);
+        }
+
+        private static ApMerchantStaple ParseStaple(JsonElement element)
+        {
+            if (element.ValueKind != JsonValueKind.Object)
+                throw new RandomizerUserException("'staples' entries must be JSON objects.");
+
+            var itemId = GetInt(element, "item-id");
+            var name = GetNonEmptyString(element, "name");
+            var perChapter = GetInt(element, "per-chapter");
+            var price = GetInt(element, "price");
+            if (perChapter < 1)
+                throw new RandomizerUserException($"Staple '{name}' must restock at least one per chapter.");
+            if (price < 1)
+                throw new RandomizerUserException($"Staple '{name}' must carry a positive 'price'.");
+
+            return new ApMerchantStaple(itemId, name, perChapter, price);
+        }
+
+        private static void Validate(
+            HashSet<int> excluded,
+            Dictionary<string, int> tierPrices,
+            List<ApMerchantShopRow> rows,
+            List<ApMerchantShopSlot> slots,
+            List<ApMerchantStaple> staples)
+        {
+            // A staple the multiworld owns would be a duplicate of a pool item
+            // sitting on the shelf, which is the exact hole the exclusion pass
+            // exists to close.
+            var pooledStaples = staples
+                .Where(x => excluded.Contains(x.ItemId))
+                .Select(x => x.Name)
+                .ToArray();
+            if (pooledStaples.Length != 0)
+            {
+                throw new RandomizerUserException(
+                    "'staples' would restock "
+                    + string.Join(", ", pooledStaples)
+                    + ", which 'excluded-item-ids' says the multiworld owns this seed.");
+            }
+
+            var stapleOnARow = staples
+                .Where(x => rows.Any(row => row.ItemId == x.ItemId))
+                .Select(x => x.Name)
+                .ToArray();
+            if (stapleOnARow.Length != 0)
+            {
+                throw new RandomizerUserException(
+                    "'staples' collides with a shelf row id for "
+                    + string.Join(", ", stapleOnARow)
+                    + " - a row cannot be both a check and a consumable.");
+            }
+
+            if (slots.Count != 0 && rows.Count == 0)
+            {
+                throw new RandomizerUserException(
+                    "'ap-merchant-shop' carries checks but no 'rows'. Rows are the shelf; without "
+                    + "them no check can ever be displayed. This manifest was written by a launcher "
+                    + "from before slot rotation.");
+            }
+
+            var duplicateRows = rows
+                .GroupBy(x => x.ItemId)
                 .Where(x => x.Count() > 1)
                 .Select(x => x.Key)
                 .ToArray();
-            if (duplicateStandins.Length != 0)
+            if (duplicateRows.Length != 0)
             {
                 throw new RandomizerUserException(
-                    "'ap-merchant-shop' slots reuse stand-in item id(s) "
-                    + string.Join(", ", duplicateStandins)
-                    + " - the shop catalog and sold-out state key on the item id, so every slot needs its own.");
+                    "'ap-merchant-shop' reuses row item id(s) "
+                    + string.Join(", ", duplicateRows)
+                    + " - the shop catalog and sold-out state key on the item id, so every row needs its own.");
             }
-            var excludedStandins = slots
-                .Where(x => excluded.Contains(x.StandinItemId))
-                .Select(x => x.StandinItemId)
+
+            var excludedRows = rows
+                .Where(x => excluded.Contains(x.ItemId))
+                .Select(x => x.ItemId)
                 .ToArray();
-            if (excludedStandins.Length != 0)
+            if (excludedRows.Length != 0)
             {
                 throw new RandomizerUserException(
-                    "'ap-merchant-shop' stand-in item id(s) "
-                    + string.Join(", ", excludedStandins)
+                    "'ap-merchant-shop' row item id(s) "
+                    + string.Join(", ", excludedRows)
                     + " also appear in 'excluded-item-ids'.");
             }
+
+            var duplicateIdentities = slots
+                .GroupBy(x => x.Identity, StringComparer.Ordinal)
+                .Where(x => x.Count() > 1)
+                .Select(x => x.Key)
+                .ToArray();
+            if (duplicateIdentities.Length != 0)
+            {
+                throw new RandomizerUserException(
+                    "'ap-merchant-shop' reuses check identity "
+                    + string.Join(", ", duplicateIdentities)
+                    + " - the mod acknowledges checks by identity, so a duplicate silently loses one.");
+            }
+
+            foreach (var row in rows)
+            {
+                if (!tierPrices.ContainsKey(row.Classification))
+                {
+                    throw new RandomizerUserException(
+                        $"Shop row {row.ItemId} has classification '{row.Classification}' "
+                        + "but 'tiers' carries no price for it.");
+                }
+            }
+
             foreach (var slot in slots)
             {
                 if (!tierPrices.ContainsKey(slot.Classification))
                 {
                     throw new RandomizerUserException(
-                        $"Shop slot {slot.Index} has classification '{slot.Classification}' "
+                        $"Shop check '{slot.Identity}' has classification '{slot.Classification}' "
                         + "but 'tiers' carries no price for it.");
                 }
-            }
 
-            return new ApMerchantShopConfiguration(excluded, tierPrices, slots);
+                // A row's price is baked, so a check can only ever be shown on
+                // a row of its own classification. With no such row it would be
+                // permanently invisible, which in Archipelago means a location
+                // nobody can reach.
+                if (!rows.Any(x => string.Equals(x.Classification, slot.Classification, StringComparison.OrdinalIgnoreCase)))
+                {
+                    throw new RandomizerUserException(
+                        $"Shop check '{slot.Identity}' is classified '{slot.Classification}' "
+                        + "but no shelf row carries that classification, so it could never be displayed.");
+                }
+            }
+        }
+
+        private static ApMerchantShopRow ParseRow(JsonElement element)
+        {
+            if (element.ValueKind != JsonValueKind.Object)
+                throw new RandomizerUserException("'rows' entries must be JSON objects.");
+
+            var itemId = GetInt(element, "item-id");
+            var classification = GetNonEmptyString(element, "classification");
+            var price = GetInt(element, "price");
+            if (price < 1)
+                throw new RandomizerUserException($"Shop row {itemId} must carry a positive 'price'.");
+
+            return new ApMerchantShopRow(itemId, classification, price);
         }
 
         private static ApMerchantShopSlot ParseSlot(JsonElement element)
@@ -129,19 +277,38 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
                 throw new RandomizerUserException("'slots' entries must be JSON objects.");
 
             var index = GetInt(element, "index");
+            var identity = GetNonEmptyString(element, "identity");
             var locationCode = GetLong(element, "location-code");
             var unlockChapter = GetInt(element, "unlock-chapter");
-            var standinItemId = GetInt(element, "standin-item-id");
             var displayName = GetNonEmptyString(element, "display-name");
             var playerName = GetNonEmptyString(element, "player-name");
             var classification = GetNonEmptyString(element, "classification");
             var remote = GetBool(element, "remote");
+            var nameMsgGuid = GetGuid(element, "name-msg-guid");
+            var captionMsgGuid = GetGuid(element, "caption-msg-guid");
+
+            // Optional: zero for a remote check, and for a local one the item
+            // table could not name. Zero means "keep the AP dressing".
+            var itemId = 0;
+            if (element.TryGetProperty("item-id", out var itemIdElement)
+                && itemIdElement.ValueKind == JsonValueKind.Number)
+            {
+                itemIdElement.TryGetInt32(out itemId);
+            }
+
+            var chapterOrdinal = 1;
+            if (element.TryGetProperty("chapter-ordinal", out var ordinalElement)
+                && ordinalElement.ValueKind == JsonValueKind.Number)
+            {
+                ordinalElement.TryGetInt32(out chapterOrdinal);
+            }
 
             if (unlockChapter is < 1 or > 16)
-                throw new RandomizerUserException($"Shop slot {index} has an out-of-range 'unlock-chapter' ({unlockChapter}).");
+                throw new RandomizerUserException($"Shop check '{identity}' has an out-of-range 'unlock-chapter' ({unlockChapter}).");
 
             return new ApMerchantShopSlot(
-                index, locationCode, unlockChapter, standinItemId,
+                index, identity, locationCode, unlockChapter, chapterOrdinal,
+                itemId, nameMsgGuid, captionMsgGuid,
                 displayName, playerName, classification, remote);
         }
 
@@ -151,7 +318,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
                 || value.ValueKind != JsonValueKind.Number
                 || !value.TryGetInt32(out var result))
             {
-                throw new RandomizerUserException($"Shop slot entries must carry an integer '{name}'.");
+                throw new RandomizerUserException($"Shop entries must carry an integer '{name}'.");
             }
             return result;
         }
@@ -162,7 +329,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
                 || value.ValueKind != JsonValueKind.Number
                 || !value.TryGetInt64(out var result))
             {
-                throw new RandomizerUserException($"Shop slot entries must carry an integer '{name}'.");
+                throw new RandomizerUserException($"Shop entries must carry an integer '{name}'.");
             }
             return result;
         }
@@ -170,11 +337,19 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
         private static string GetNonEmptyString(JsonElement element, string name)
         {
             if (!element.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String)
-                throw new RandomizerUserException($"Shop slot entries must carry a string '{name}'.");
+                throw new RandomizerUserException($"Shop entries must carry a string '{name}'.");
             var result = value.GetString();
             if (string.IsNullOrWhiteSpace(result))
-                throw new RandomizerUserException($"Shop slot '{name}' must not be empty.");
+                throw new RandomizerUserException($"Shop entry '{name}' must not be empty.");
             return result!;
+        }
+
+        private static Guid GetGuid(JsonElement element, string name)
+        {
+            var text = GetNonEmptyString(element, name);
+            if (!Guid.TryParse(text, out var result) || result == Guid.Empty)
+                throw new RandomizerUserException($"Shop entry '{name}' must be a non-empty GUID.");
+            return result;
         }
 
         private static bool GetBool(JsonElement element, string name)
@@ -182,17 +357,32 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
             if (!element.TryGetProperty(name, out var value)
                 || (value.ValueKind != JsonValueKind.True && value.ValueKind != JsonValueKind.False))
             {
-                throw new RandomizerUserException($"Shop slot entries must carry a boolean '{name}'.");
+                throw new RandomizerUserException($"Shop entries must carry a boolean '{name}'.");
             }
             return value.GetBoolean();
         }
     }
 
+    internal readonly record struct ApMerchantShopRow(
+        int ItemId,
+        string Classification,
+        int Price);
+
+    internal readonly record struct ApMerchantStaple(
+        int ItemId,
+        string Name,
+        int PerChapter,
+        int Price);
+
     internal readonly record struct ApMerchantShopSlot(
         int Index,
+        string Identity,
         long LocationCode,
         int UnlockChapter,
-        int StandinItemId,
+        int ChapterOrdinal,
+        int ItemId,
+        Guid NameMsgGuid,
+        Guid CaptionMsgGuid,
         string DisplayName,
         string PlayerName,
         string Classification,
