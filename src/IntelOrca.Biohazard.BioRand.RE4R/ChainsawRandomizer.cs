@@ -27,6 +27,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
         public DynamicData DynamicData { get; }
         public Campaign Campaign { get; private set; }
         public ApManifestConfiguration ApManifestConfiguration { get; }
+        public ApClassLockConfiguration ApClassLockConfiguration { get; }
 
         public AreaService AreaService => GetService<AreaService>();
         public ValuableDistributor ValuableDistributor => GetService<ValuableDistributor>();
@@ -44,6 +45,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
             Reporter = reporter;
             DynamicData = new DynamicData(download: beta && Input.Configuration.GetValueOrDefault<bool>("debug-download-data"));
             ApManifestConfiguration = ApManifestConfiguration.FromJson(rawConfigurationJson);
+            ApClassLockConfiguration = ApClassLockConfiguration.FromJson(rawConfigurationJson);
         }
 
         public void Dispose()
@@ -204,6 +206,11 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
                 new EnemyMultiplierModifier(),
                 new EnemyWaveModifier(),
                 new EnemyModifier(),
+                // The AP spawn-gate echo runs on EnemyModifier's results:
+                // it only READS the rolled roster and emits
+                // ap_enemy_gates.json for the launcher/mod (possession-keyed
+                // admission). Keep it directly behind EnemyModifier.
+                new ApEnemyGatesModifier(),
                 new FixesModifier(),
                 new MessageModifier(),
             }.ToImmutableArray();

@@ -27,14 +27,22 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                 logger.Push(area.FileName);
                 foreach (var enemy in enemies)
                 {
-                    LogEnemy(ecf, logger, enemy.Enemy);
+                    LogEnemy(ecf, logger, enemy);
                 }
                 logger.Pop();
             }
         }
 
-        private static void LogEnemy(EnemyClassFactory ecf, RandomizerLogger logger, Enemy enemy)
+        private static void LogEnemy(EnemyClassFactory ecf, RandomizerLogger logger, EnemySpawn spawn)
         {
+            var enemy = spawn.Enemy;
+            // Randomization ownership, as a trailing marker the census splits
+            // on: "rolled" means the randomizer chose this enemy's identity;
+            // "kept" is a preserved or unrandomized vanilla spawn (designed
+            // fights, empty pools under the class lock, zero-ratio keeps).
+            var provenance = spawn.ChosenClass != null && !spawn.EnemyPlacement.HasTag(EnemyTags.Preserve)
+                ? "rolled"
+                : "kept";
             var weapons = "";
             foreach (var w in new[] { enemy.Weapon, enemy.SecondaryWeapon })
             {
@@ -94,7 +102,8 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                 weapons,
                 enemy.Health?.ToString() ?? "*",
                 parasite,
-                itemDrop);
+                itemDrop,
+                provenance);
         }
 
         public override void Apply(ChainsawRandomizer randomizer, RandomizerLogger logger)

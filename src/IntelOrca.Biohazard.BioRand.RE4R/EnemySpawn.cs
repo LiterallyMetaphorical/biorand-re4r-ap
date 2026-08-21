@@ -128,6 +128,24 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
                 .Intersect(userEnemyClasses)
                 .ToImmutableArray();
 
+            // [AP class lock] At locked roster steps a spawn may only reroll
+            // within its vanilla occupant's class; exempt classes (the
+            // wandering cow) stay eligible everywhere. Kinds with no identity
+            // class (designed bosses, NPCs, scripted one-offs) stay
+            // unfiltered, and an emptied pool means the vanilla enemy is
+            // simply kept (the null-choice path below).
+            var classLock = randomizer.ApClassLockConfiguration;
+            if (classLock.Enabled)
+            {
+                var allowed = classLock.GetAllowedClassKeys(spawn.OriginalEnemy.Kind.Key);
+                if (allowed != null)
+                {
+                    enemyClasses = enemyClasses
+                        .Where(x => allowed.Contains(x.Key))
+                        .ToImmutableArray();
+                }
+            }
+
             // Set possible classes
             spawn.ClassPool = enemyClasses;
 
