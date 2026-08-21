@@ -35,11 +35,38 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                 {
                     TemplateId = 32,
                     Id = 1,
-                    Stage = 40502,
-                    X = -179.69f,
-                    Y = 10.64f,
-                    Z = 58.31f,
+                    // Moved to the opening area so the guide is the first thing
+                    // a new player walks into, rather than waiting in the first
+                    // cabin (Cam, 2026-08-21). Position is runtime truth: Cam
+                    // stood where he wanted the desk and used the Debug tab's
+                    // Save Current Point, which wrote
+                    //   40501,-255.909,5.218,32.103
+                    // to warp.csv. This transform drives all three of the
+                    // gimmick's Transform component, the StaticDataReadFile
+                    // Position in the save table, and the FindBestArea stage
+                    // lookup, so desk and document move together.
+                    //
+                    // CORRECTION, live 2026-08-21: there is no desk. This
+                    // places the READABLE only - GimmickTemplate.Get pulls one
+                    // GameObject carrying a chainsaw.GmReadFile and nothing
+                    // else. The desk it used to sit on is vanilla scenery, the
+                    // chapter 1 typewriter save point, and the original
+                    // coordinates were chosen to land the note on top of it.
+                    //
+                    // So at the new spot it had no furniture, and Y was floor
+                    // height, which put an interact prompt in the dirt that
+                    // every player would walk past.
+                    //
+                    // Standing it up instead: Y is raised about a metre to
+                    // waist height, and Pitch tips it from lying flat to
+                    // upright so the broad face reads as a page held out
+                    // rather than a note dropped on the ground.
+                    Stage = 40501,
+                    X = -255.909f,
+                    Y = 6.220f,
+                    Z = 32.103f,
                     Yaw = 45,
+                    Pitch = 90,
                     Content =
                         $"""
                         <COLOR FFFF00>Resident Evil 4 - Archipelago</COLOR>

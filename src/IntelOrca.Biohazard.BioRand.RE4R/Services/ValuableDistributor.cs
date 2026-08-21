@@ -158,19 +158,50 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Services
             // keeps them and drops a colliding BioRand roll instead. Their
             // Start discovery is pinned in RandomizeDiscovery; the mod skips
             // their connect delivery because this in-case copy is the real one.
+            var startingWeapons = new List<ItemDefinition?>();
             foreach (var startingWeaponId in randomizer.ApManifestConfiguration.StartingWeaponIds)
             {
-                AddItem(0, ItemDefinitionRepository.Default.Find(startingWeaponId));
+                var startingWeapon = ItemDefinitionRepository.Default.Find(startingWeaponId);
+                AddItem(0, startingWeapon);
+                if (startingWeapon != null)
+                    startingWeapons.Add(startingWeapon);
             }
 
-            var primaryWeaponKind = GetWeaponKind("inventory-weapon-primary", rng);
-            var secondaryWeaponKind = GetWeaponKind("inventory-weapon-secondary", rng, primaryWeaponKind);
-            var primaryWeaponDefinition = itemRandomizer.GetRandomWeapon(rng, primaryWeaponKind, allowReoccurance: false, excludeLegendary: true);
-            var secondaryWeaponDefinition = itemRandomizer.GetRandomWeapon(rng, secondaryWeaponKind, allowReoccurance: false, excludeLegendary: true);
-            AddItem(0, primaryWeaponDefinition);
-            AddItem(0, secondaryWeaponDefinition);
+            // [Starting Arsenal owns the guns] A run that asked for a starting
+            // arsenal has already said how many guns it wants, so BioRand does
+            // not roll a primary and a secondary on top of them.
+            //
+            // The class dedupe in InventoryModifier only drops a roll that
+            // COLLIDES with an arsenal weapon's class, so before this a
+            // one-gun arsenal still opened the case with three: the arsenal
+            // shotgun plus a rolled handgun plus a rolled rifle. The
+            // inventory-weapon-primary/secondary switches choose the class of
+            // rolls that no longer happen, so the launcher greys them out
+            // whenever the manifest carries starting weapon ids.
+            //
+            // The knife is untouched: it is its own class, it is not what
+            // those switches control, and every run wants one.
+            var attachmentCandidates = new List<ItemDefinition?>();
+            if (startingWeapons.Count > 0)
+            {
+                // The attachment roll below is worth keeping, so it aims at
+                // the arsenal instead of at rolls that were never made.
+                attachmentCandidates.AddRange(startingWeapons);
+            }
+            else
+            {
+                var primaryWeaponKind = GetWeaponKind("inventory-weapon-primary", rng);
+                var secondaryWeaponKind = GetWeaponKind("inventory-weapon-secondary", rng, primaryWeaponKind);
+                var primaryWeaponDefinition = itemRandomizer.GetRandomWeapon(rng, primaryWeaponKind, allowReoccurance: false, excludeLegendary: true);
+                var secondaryWeaponDefinition = itemRandomizer.GetRandomWeapon(rng, secondaryWeaponKind, allowReoccurance: false, excludeLegendary: true);
+                AddItem(0, primaryWeaponDefinition);
+                AddItem(0, secondaryWeaponDefinition);
+                attachmentCandidates.Add(primaryWeaponDefinition);
+                attachmentCandidates.Add(secondaryWeaponDefinition);
+            }
+
             AddItem(0, itemRandomizer.GetRandomWeapon(rng, ItemClasses.Knife, allowReoccurance: false));
-            foreach (var weapon in new ItemDefinition?[] { primaryWeaponDefinition, secondaryWeaponDefinition })
+            foreach (var weapon in attachmentCandidates)
             {
                 if (weapon != null && rng.NextProbability(50))
                 {

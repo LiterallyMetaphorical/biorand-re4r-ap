@@ -123,14 +123,31 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
 
         public override void Apply(ChainsawRandomizer randomizer, RandomizerLogger logger)
         {
-            if (!randomizer.GetConfigOption<bool>("random-merchant"))
+            // [Trade tab] random-merchant used to gate this whole modifier, and
+            // the launcher forces that switch off whenever the Archipelago
+            // merchant owns the shelf (two owners cannot stock one shop). The
+            // spinel TRADE rows were collateral: SetRewards lives in here, so
+            // AP runs shipped a vanilla trade tab while every other BioRand run
+            // got a randomized one. Nothing about Archipelago wants to own
+            // Trade, so it keeps running.
+            //
+            // Only the shelf is skipped in that mode. A run with random-merchant
+            // genuinely off and no AP merchant still gets nothing, which is what
+            // that switch means to a base BioRand player.
+            var apMerchant = randomizer.ApManifestConfiguration.MerchantShop;
+            var randomShop = randomizer.GetConfigOption<bool>("random-merchant");
+            if (!randomShop && apMerchant == null)
                 return;
 
             _shop = ChainsawMerchantShop.FromData(randomizer.FileRepository, randomizer.Campaign);
 
             var rng = randomizer.GetRng("modifier/merchantshop");
             var internalRandomizer = new ShopRandomizer(rng, randomizer, _shop, logger);
-            internalRandomizer.Go();
+            internalRandomizer.Go(rewardsOnly: !randomShop);
+            if (!randomShop)
+            {
+                logger.LogLine("AP merchant owns the shelf: randomized the spinel trade rows only.");
+            }
         }
 
         private class ShopRandomizer(
@@ -182,21 +199,35 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                 }
             }
 
-            public void Go()
+            // rewardsOnly: the Archipelago merchant owns the shelf, so only the
+            // spinel trade rows are ours to roll. InitializeShop and everything
+            // from SetShop down are the shelf, and are skipped. The four
+            // Distribute passes only fill _availableItems - they write nothing
+            // to the shop - so SetRewards still has its full candidate list.
+            public void Go(bool rewardsOnly = false)
             {
-                InitializeShop();
+                if (!rewardsOnly)
+                {
+                    InitializeShop();
+                }
                 DistributeValuables();
                 DistributeStockItems();
                 DistributeMiscItems();
                 DistributeTreasures();
-                RandomizeDiscounts();
+                if (!rewardsOnly)
+                {
+                    RandomizeDiscounts();
+                }
                 LogAvailableItems();
 
                 SetRewards();
-                SetShop();
-                SetStock();
-                SetSellPrice(ItemIds.SmallKey, _priceRng.Next(1, 6) * 10_000);
-                SetBonusDlcSellPrice();
+                if (!rewardsOnly)
+                {
+                    SetShop();
+                    SetStock();
+                    SetSellPrice(ItemIds.SmallKey, _priceRng.Next(1, 6) * 10_000);
+                    SetBonusDlcSellPrice();
+                }
                 shop.Save(randomizer.FileRepository);
             }
 
@@ -501,10 +532,20 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
 
             private void SetRewards()
             {
+                // Never offer, for spinel, something the multiworld is holding.
+                // ApMerchantShopModifier strips those rows afterwards either
+                // way, so rolling them anyway would just hand the player a
+                // SHORTER trade tab than a non-AP run gets. Refusing up front
+                // spends the slot on something real instead.
+                var excludedItemIds = randomizer.ApManifestConfiguration.MerchantShop?.ExcludedItemIds;
+
                 shop.ClearRewards();
                 foreach (var item in _availableItems)
                 {
                     if (item.SpinelPrice == 0)
+                        continue;
+
+                    if (excludedItemIds != null && excludedItemIds.Contains(item.ItemDefinition.Id))
                         continue;
 
                     if (shop.Rewards._Settings.Count >= 30)
