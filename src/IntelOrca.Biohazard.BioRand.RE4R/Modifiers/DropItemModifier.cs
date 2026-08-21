@@ -436,7 +436,15 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                     .Shuffle(rng)
                     .ToList();
 
-                var valuables = valuableDistributor.GetItems(chapter, ItemDiscovery.Item);
+                // [AP scatter integrity] Item-bucket entries whose id the
+                // multiworld owns are schedule-only: GuardApExcluded keeps
+                // them so ammo pacing still sees their chapter, but
+                // materializing one hands out a real out-of-pool copy at a
+                // spot the manifest never overwrites (live 2026-08-16: a
+                // pooled Handcannon at a chapter-6 valuable spot).
+                var apExcludedItemIds = randomizer.ApManifestConfiguration.MerchantShop?.ExcludedItemIds;
+                var valuables = valuableDistributor.GetItems(chapter, ItemDiscovery.Item)
+                    .Where(x => apExcludedItemIds == null || !apExcludedItemIds.Contains(x.Definition.Id));
                 logger.Push("Valuables");
                 foreach (var valuable in valuables)
                 {

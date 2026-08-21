@@ -98,9 +98,11 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                     .Any(x => x._Price._PurchasePrice > 0);
                 if (!purchasable)
                     continue;
-                if (shopItem._UnlockSetting._UnlockCondition == 4)
-                    continue;
-
+                // No already-condition-4 skip here: a veteran system save
+                // counts a vanilla bonus gun as obtained, so its stock row is
+                // LIVE for that player (live 2026-08-16: pooled Handcannon
+                // buyable at 50k on a fresh AP save). Overwriting the unlock
+                // fields parks the row for everyone.
                 shopItem._UnlockSetting._UnlockCondition = 4;
                 shopItem._UnlockSetting._UnlockFlag = Guid.Empty;
                 shopItem._UnlockSetting._SpCondition = 1;
@@ -321,12 +323,26 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             // and is introduced by a +1 at a waypoint. Each check slot gets
             // its single native unit at its own unlock waypoint; buying it
             // then flips the row to the same SOLD OUT bookkeeping vanilla
-            // uses. Waypoint 1 is the first merchant, so chapter-1 slots land
-            // there - a shop row cannot exist before the first shop anyway.
+            // uses.
+            //
+            // _FlagType is chainsaw.gui.shop.InGameShopUpdateFlagType: enum 0
+            // (cp10_chp1_1_00) fires at campaign start, enum N-1 fires
+            // entering display chapter N. The original Max(1, chapter-1)
+            // clamp put chapter-1 slots on the CHAPTER 2 flag, so they ran a
+            // chapter late (live 2026-08-16, Cam's first sighting of the
+            // rows). Chapter-1 slots belong on enum 0, where the
+            // Flamethrower's own addition provably fires and shelves.
+            //
+            // Additions are also written into EVERY difficulty bucket of the
+            // flag group (creating the standard four when the group is new):
+            // a Setting applies to ONE CampaignManager.Difficulty, so the old
+            // first-bucket-only write starved every difficulty but whichever
+            // happened to sit first.
+            int[] allDifficulties = [10, 20, 30, 40];
             var added = 0;
             foreach (var slot in config.Slots)
             {
-                var flagType = Math.Max(1, slot.UnlockChapter - 1);
+                var flagType = Math.Clamp(slot.UnlockChapter - 1, 0, 15);
                 var flagSetting = shop.StockAdditions._Settings
                     .FirstOrDefault(x => x._FlagType == flagType);
                 if (flagSetting == null)
@@ -338,28 +354,31 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                     shop.StockAdditions._Settings.Add(flagSetting);
                 }
 
-                var setting = flagSetting._Settings.FirstOrDefault();
-                if (setting == null)
+                foreach (var difficulty in allDifficulties)
                 {
-                    setting = new chainsaw.InGameShopStockAdditionSingleSetting.Setting
+                    var setting = flagSetting._Settings.FirstOrDefault(x => x._Difficulty == difficulty);
+                    if (setting == null)
                     {
-                        _Difficulty = 20,
-                    };
-                    flagSetting._Settings.Add(setting);
-                }
+                        setting = new chainsaw.InGameShopStockAdditionSingleSetting.Setting
+                        {
+                            _Difficulty = difficulty,
+                        };
+                        flagSetting._Settings.Add(setting);
+                    }
 
-                if (!setting._Datas.Any(x => x._AddItemId == slot.StandinItemId))
-                {
-                    setting._Datas.Add(new chainsaw.InGameShopStockAdditionSingleSetting.Data
+                    if (!setting._Datas.Any(x => x._AddItemId == slot.StandinItemId))
                     {
-                        _AddItemId = slot.StandinItemId,
-                        _AddCount = 1,
-                    });
-                    added++;
+                        setting._Datas.Add(new chainsaw.InGameShopStockAdditionSingleSetting.Data
+                        {
+                            _AddItemId = slot.StandinItemId,
+                            _AddCount = 1,
+                        });
+                        added++;
+                    }
                 }
             }
 
-            logger.LogLine($"Stocked {added} check slot(s) via waypoint additions");
+            logger.LogLine($"Stocked {added} check slot addition(s) across difficulties via waypoint flags");
         }
     }
 }

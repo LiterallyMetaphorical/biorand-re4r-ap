@@ -121,6 +121,8 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Services
                     {
                         discovery = distributionTable.Next();
                     }
+
+                    discovery = GuardApExcluded(item, discovery);
                     _distributedItems.Add(new DistributedItem(item, discovery, chapter.Number));
                 }
             }
@@ -151,6 +153,16 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Services
 
         private void RandomizeStartLoadout(ItemRandomizer itemRandomizer, Rng rng)
         {
+            // [Starting Arsenal] The multiworld's precollected guns join the
+            // chapter-0 loadout first, so InventoryModifier's class dedupe
+            // keeps them and drops a colliding BioRand roll instead. Their
+            // Start discovery is pinned in RandomizeDiscovery; the mod skips
+            // their connect delivery because this in-case copy is the real one.
+            foreach (var startingWeaponId in randomizer.ApManifestConfiguration.StartingWeaponIds)
+            {
+                AddItem(0, ItemDefinitionRepository.Default.Find(startingWeaponId));
+            }
+
             var primaryWeaponKind = GetWeaponKind("inventory-weapon-primary", rng);
             var secondaryWeaponKind = GetWeaponKind("inventory-weapon-secondary", rng, primaryWeaponKind);
             var primaryWeaponDefinition = itemRandomizer.GetRandomWeapon(rng, primaryWeaponKind, allowReoccurance: false, excludeLegendary: true);
@@ -306,13 +318,47 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Services
             {
                 foreach (var dItem in dGroup)
                 {
-                    SetDiscovery(dItem, dGroup.Key);
+                    SetDiscovery(dItem, GuardApExcluded(dItem.Definition, dGroup.Key));
                 }
             }
+            var arsenalIds = randomizer.ApManifestConfiguration.StartingWeaponIds;
             foreach (var dItem in startingItems)
             {
-                SetDiscovery(dItem, ItemDiscovery.Start);
+                if (arsenalIds.Contains(dItem.Definition.Id))
+                {
+                    // [Starting Arsenal] Deliberately Start despite being pool
+                    // gear: the multiworld precollected these, so the in-case
+                    // copy is the honest one and the guard must not bounce it.
+                    SetDiscovery(dItem, ItemDiscovery.Start);
+                    continue;
+                }
+                // Under AP scatter even the STARTING loadout may not hand out
+                // pool gear (Cam's room started with a pool LE 5 and Broken
+                // Butterfly): the guard bounces those to the Item bucket and
+                // the player keeps the vanilla starter instead.
+                SetDiscovery(dItem, GuardApExcluded(dItem.Definition, ItemDiscovery.Start));
             }
+        }
+
+        /// <summary>
+        /// [AP scatter integrity, 2026-08-16] An AP-excluded id (pool gear the
+        /// multiworld owns) must never MATERIALIZE outside the
+        /// manifest-overwritten world spots: an Enemy-bucket Killer7 becomes a
+        /// real out-of-pool drop, a Shop/Reward one restocks the shelf the
+        /// scatter just emptied, and a Start one lands in the opening
+        /// inventory. Reassigning to the Item bucket keeps the distribution
+        /// SCHEDULE intact (ammo availability still paces off it) while the
+        /// world-location overwrite absorbs the phantom placement.
+        /// </summary>
+        private ItemDiscovery GuardApExcluded(ItemDefinition definition, ItemDiscovery discovery)
+        {
+            if (discovery == ItemDiscovery.Item)
+                return discovery;
+
+            var excluded = randomizer.ApManifestConfiguration.MerchantShop?.ExcludedItemIds;
+            return excluded != null && excluded.Contains(definition.Id)
+                ? ItemDiscovery.Item
+                : discovery;
         }
 
         private Dictionary<ItemDiscovery, double> GetDiscoveryProportion(string kind)
@@ -443,6 +489,18 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Services
         public bool IsAmmoAvailableYet(int itemId, int chapter)
         {
             var itemRepo = ItemDefinitionRepository.Default;
+
+            // [Starting Arsenal] Weapons the multiworld put in the player's
+            // hands at connect are available from chapter zero; their ammo
+            // paces accordingly.
+            foreach (var startingWeaponId in randomizer.ApManifestConfiguration.StartingWeaponIds)
+            {
+                var startingDef = itemRepo.Find(startingWeaponId);
+                if (startingDef != null && itemRepo.GetAmmo(startingDef)?.Id == itemId)
+                {
+                    return true;
+                }
+            }
 
             var weapons = ItemDefinitionRepository.Default.KindToItemMap[ItemKinds.Weapon];
             foreach (var weapon in weapons)

@@ -28,6 +28,14 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
         public IReadOnlyList<string>? ForcedEvents { get; }
 
         /// <summary>
+        /// [Starting Arsenal] Engine ids the multiworld precollected into the
+        /// player's hands. Their ammo paces from chapter zero
+        /// (ValuableDistributor.IsAmmoAvailableYet) so drops match the guns
+        /// actually held. Empty when the room predates the option.
+        /// </summary>
+        public IReadOnlyList<int> StartingWeaponIds { get; }
+
+        /// <summary>
         /// Expected sha256 over the four event source CSVs, as computed by the
         /// apworld's build_event_tree.py. When present alongside ForcedEvents,
         /// EventModifier verifies it against the data it actually loaded so a
@@ -37,13 +45,15 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
 
         private ApManifestConfiguration(bool enabled, Dictionary<Guid, ApPlacement> placements,
             IReadOnlyList<string>? forcedEvents, string? eventDataHash,
-            ApMerchantShopConfiguration? merchantShop)
+            ApMerchantShopConfiguration? merchantShop,
+            IReadOnlyList<int>? startingWeaponIds = null)
         {
             Enabled = enabled;
             Placements = placements;
             ForcedEvents = forcedEvents;
             EventDataHash = eventDataHash;
             MerchantShop = merchantShop;
+            StartingWeaponIds = startingWeaponIds ?? [];
         }
 
         public static ApManifestConfiguration FromJson(string? rawConfigurationJson)
@@ -57,6 +67,16 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
                 throw new RandomizerUserException("Config JSON root must be an object.");
 
             var enabled = GetBoolean(root, "ap-mode");
+            var startingWeaponIds = new List<int>();
+            if (root.TryGetProperty("ap-start-weapons", out var startWeaponsElement)
+                && startWeaponsElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var weapon in startWeaponsElement.EnumerateArray())
+                {
+                    if (weapon.TryGetInt32(out var weaponId) && weaponId > 0)
+                        startingWeaponIds.Add(weaponId);
+                }
+            }
             var forcedEvents = GetForcedEvents(root);
             var eventDataHash = GetString(root, "ap-event-data-hash");
             var merchantShop = ApMerchantShopConfiguration.FromJson(root);
@@ -83,7 +103,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
                     throw new RandomizerUserException($"Duplicate AP placement GUID '{placementProperty.Name}'.");
             }
 
-            return new ApManifestConfiguration(enabled, placements, forcedEvents, eventDataHash, merchantShop);
+            return new ApManifestConfiguration(enabled, placements, forcedEvents, eventDataHash, merchantShop, startingWeaponIds);
         }
 
         // A placement is either the legacy bare item id (quantity 1) or an

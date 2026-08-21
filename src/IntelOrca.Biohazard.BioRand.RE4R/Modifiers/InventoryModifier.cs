@@ -38,6 +38,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             {
                 itemRandomizer.MarkItemPlaced(ItemIds.SG09R);
                 itemRandomizer.MarkItemPlaced(ItemIds.CombatKnife);
+                AddStartingArsenal(randomizer, inventory, itemRandomizer, logger);
                 return;
             }
 
@@ -84,6 +85,41 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                 }
                 logger.LogLine($"Add item {item.Item} ({item.STRUCT_SlotIndex_Column}, {item.STRUCT_SlotIndex_Row}) ({width}x{height}) Rotation = {item.CurrDirection}");
             }
+        }
+
+        // [Starting Arsenal] With random-inventory off the vanilla kit stays,
+        // and the multiworld's precollected guns join it, ammo to match - the
+        // same landing BioRand's own random loadout gives them. With it on
+        // they ride GetItems(Start) through the normal path instead, ordered
+        // ahead of BioRand's rolls by RandomizeStartLoadout.
+        private void AddStartingArsenal(ChainsawRandomizer randomizer, ChainsawPlayerInventory inventory, ItemRandomizer itemRandomizer, RandomizerLogger logger)
+        {
+            var startingWeaponIds = randomizer.ApManifestConfiguration.StartingWeaponIds;
+            if (startingWeaponIds.Count == 0)
+                return;
+
+            var itemData = ChainsawItemData.FromRandomizer(randomizer);
+            var rng = randomizer.GetRng("modifier/inventory");
+            foreach (var startingWeaponId in startingWeaponIds)
+            {
+                var definition = ItemDefinitionRepository.Default.Find(startingWeaponId);
+                if (definition == null)
+                    continue;
+
+                inventory.AddItem(new Item(definition.Id));
+                itemRandomizer.MarkItemPlaced(definition.Id);
+                var ammo = itemRandomizer.GetRandomItemDefinition(rng, ItemKinds.Ammo, definition.Class);
+                if (ammo != null)
+                {
+                    inventory.AddItem(new Item(ammo.Id));
+                }
+                logger.LogLine($"Starting arsenal: {definition}" + (ammo != null ? $" (+{ammo})" : ""));
+            }
+
+            inventory.UpdateWeapons(itemData);
+            inventory.AutoSort(itemData);
+            inventory.AssignShortcuts();
+            inventory.Save(randomizer.FileRepository);
         }
 
         private void AddRandomStuff(ChainsawRandomizer randomizer, ChainsawPlayerInventory inventory, Rng rng, int count = 10)
