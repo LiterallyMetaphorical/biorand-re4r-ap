@@ -585,27 +585,29 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
         // availability at all (Handcannon and Chicago Sweeper stood
         // purchasable at 50,000 through three shop-side fixes before this
         // was root-caused, 2026-08-17; layout finally read 2026-08-28).
-        // With the row gone, the record unlock the mod sets under
-        // bonus_weapons consent is pure possession protection. Only rows
-        // the pool actually holds are touched, so unscattered seeds keep
-        // their vanilla Extra Content shop.
+        // Since 2026-09-05 the three Extra Content weapons (Chicago Sweeper,
+        // Handcannon, Primal Knife) leave the shop in EVERY AP room, scattered
+        // or not: the in-game mod vetoes the game's grant of them into
+        // Storage everywhere (Cam: "in any AP room the trio should never land
+        // in Storage"), so a 50,000 purchase here would hand over nothing.
+        // Any other pooled gun's conversion goes with them as before.
+        private static readonly int[] ExtraContentWeaponItemIds = { 275157056, 275638656, 276445056 };
+
         private static void StripExtraContentConversions(
             FileRepository fileRepository,
             ApMerchantShopConfiguration config,
             RandomizerLogger logger)
         {
-            if (config.ExcludedItemIds.Count == 0)
-                return;
-
             fileRepository.ModifyUserFile<chainsaw.ExShopIDConvertUserData>(
                 "natives/stm/_chainsaw/appsystem/ui/userdata/exshopidconvertuserdata.user.2",
                 root =>
                 {
                     var removedConversions = root._ItemIds.RemoveAll(
-                        x => config.ExcludedItemIds.Contains(x.ItemId));
+                        x => config.ExcludedItemIds.Contains(x.ItemId)
+                            || ExtraContentWeaponItemIds.Contains(x.ItemId));
                     if (removedConversions > 0)
                     {
-                        logger.LogLine($"Removed {removedConversions} Extra Content weapon conversion(s) for scattered bonus guns");
+                        logger.LogLine($"Removed {removedConversions} Extra Content weapon conversion(s): the bonus trio never sells in an AP room, pooled guns go with them");
                     }
                     return root;
                 });

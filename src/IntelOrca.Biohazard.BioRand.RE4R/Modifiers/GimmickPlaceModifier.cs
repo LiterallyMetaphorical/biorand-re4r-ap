@@ -14,25 +14,30 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
     {
         public override void Apply(ChainsawRandomizer randomizer, RandomizerLogger logger)
         {
-            // MODE 1 ONLY (apMode && !random-items): add no non-vanilla gimmicks - no extra
-            // merchants, no extra Ashley hiding lockers, no other Biorand_* extras - so the world
-            // reads as vanilla apart from the AP placements. Kept as a hard early return rather
-            // than trusting the config keys, because not every Biorand_* extra here is
-            // config-gated.
+            // MODE 1 (apMode && !random-items): the world reads as vanilla apart from the AP
+            // placements, with ONE exception since 2026-09-05 (Cam): the extra merchants. They are
+            // shop access for the Archipelago economy (checks on the buy and trade tabs) and, like
+            // every other Biorand_* extra, a !Vanilla placement that cannot move, remove, or shadow
+            // a check. Every other extra (Ashley lockers, the rest) stays out of mode 1 whatever the
+            // config says, because not all of them are config-gated. The extra-merchants config
+            // key below still applies, so a player can switch them off.
             //
-            // Modes 2/3 now fall through and honour the config (extra-merchants,
-            // extra-hiding-lockers, ...), which the launcher emits explicitly. This is SAFE for
-            // Archipelago: everything this modifier adds is a !Vanilla placement holding a
-            // BioRand item, and AP checks are pinned to their own GUIDs by the item modifiers -
-            // an added merchant or locker cannot move, remove, or shadow a check.
-            if (randomizer.ApManifestConfiguration.Enabled &&
-                !randomizer.GetConfigOption<bool>("random-items"))
-                return;
+            // Modes 2/3 fall through and honour the config (extra-merchants,
+            // extra-hiding-lockers, ...), which the launcher emits explicitly.
+            var apItemsOnly = randomizer.ApManifestConfiguration.Enabled &&
+                !randomizer.GetConfigOption<bool>("random-items");
 
             var gimmicks = randomizer.DynamicData.GetData(DynamicDataName.Gimmicks) ?? throw new Exception("Failed to get gimmick data");
             var placements = randomizer.GimmickService.GimmickPlacements
                 .Where(x => x.Campaign == randomizer.Campaign && x.Chapter != -1)
                 .ToImmutableArray();
+
+            if (apItemsOnly)
+            {
+                placements = placements
+                    .Where(x => x.Vanilla || x.Kind == "Biorand_Merchant" || x.Kind == "Biorand_MerchantTorch")
+                    .ToImmutableArray();
+            }
 
             var rng = randomizer.GetRng("modifier/gimmickplace");
 
