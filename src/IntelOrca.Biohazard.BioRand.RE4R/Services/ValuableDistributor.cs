@@ -181,12 +181,28 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Services
             //
             // The knife is untouched: it is its own class, it is not what
             // those switches control, and every run wants one.
+            // [Starting attachments] The generator rolls the arsenal's
+            // attachments itself now (50% per gun, scopes guaranteed on
+            // scope-fit guns) and ships them in the manifest: they join the
+            // chapter-0 loadout here and the arsenal-aimed roll below
+            // retires. A NULL list is a room from an older apworld - that
+            // room's roll still belongs to this code, so it keeps running
+            // and those players lose nothing.
+            var manifestAttachmentIds = randomizer.ApManifestConfiguration.StartingAttachmentIds;
+            foreach (var manifestAttachmentId in manifestAttachmentIds ?? [])
+            {
+                AddItem(0, ItemDefinitionRepository.Default.Find(manifestAttachmentId));
+            }
+
             var attachmentCandidates = new List<ItemDefinition?>();
             if (startingWeapons.Count > 0)
             {
-                // The attachment roll below is worth keeping, so it aims at
-                // the arsenal instead of at rolls that were never made.
-                attachmentCandidates.AddRange(startingWeapons);
+                if (manifestAttachmentIds == null)
+                {
+                    // The attachment roll below is worth keeping, so it aims at
+                    // the arsenal instead of at rolls that were never made.
+                    attachmentCandidates.AddRange(startingWeapons);
+                }
             }
             else
             {

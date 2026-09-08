@@ -36,6 +36,17 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
         public IReadOnlyList<int> StartingWeaponIds { get; }
 
         /// <summary>
+        /// [Starting attachments] The attachments the generator rolled into
+        /// the starting case beside the arsenal (50% per gun, scopes
+        /// guaranteed on scope-fit guns). Null when the key is absent - a
+        /// room from an apworld that predates the roll, which keeps the
+        /// legacy arsenal-aimed roll in RandomizeStartLoadout alive; empty
+        /// means the generator owns the roll and granted nothing. Kept apart
+        /// from StartingWeaponIds because that list feeds ammo pacing.
+        /// </summary>
+        public IReadOnlyList<int>? StartingAttachmentIds { get; }
+
+        /// <summary>
         /// Expected sha256 over the four event source CSVs, as computed by the
         /// apworld's build_event_tree.py. When present alongside ForcedEvents,
         /// EventModifier verifies it against the data it actually loaded so a
@@ -46,7 +57,8 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
         private ApManifestConfiguration(bool enabled, Dictionary<Guid, ApPlacement> placements,
             IReadOnlyList<string>? forcedEvents, string? eventDataHash,
             ApMerchantShopConfiguration? merchantShop,
-            IReadOnlyList<int>? startingWeaponIds = null)
+            IReadOnlyList<int>? startingWeaponIds = null,
+            IReadOnlyList<int>? startingAttachmentIds = null)
         {
             Enabled = enabled;
             Placements = placements;
@@ -54,6 +66,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
             EventDataHash = eventDataHash;
             MerchantShop = merchantShop;
             StartingWeaponIds = startingWeaponIds ?? [];
+            StartingAttachmentIds = startingAttachmentIds;
         }
 
         public static ApManifestConfiguration FromJson(string? rawConfigurationJson)
@@ -75,6 +88,20 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
                 {
                     if (weapon.TryGetInt32(out var weaponId) && weaponId > 0)
                         startingWeaponIds.Add(weaponId);
+                }
+            }
+
+            // Null when absent: the null/empty distinction is load-bearing
+            // (see the StartingAttachmentIds doc).
+            List<int>? startingAttachmentIds = null;
+            if (root.TryGetProperty("ap-start-attachments", out var startAttachmentsElement)
+                && startAttachmentsElement.ValueKind == JsonValueKind.Array)
+            {
+                startingAttachmentIds = new List<int>();
+                foreach (var attachment in startAttachmentsElement.EnumerateArray())
+                {
+                    if (attachment.TryGetInt32(out var attachmentId) && attachmentId > 0)
+                        startingAttachmentIds.Add(attachmentId);
                 }
             }
             var forcedEvents = GetForcedEvents(root);
@@ -103,7 +130,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
                     throw new RandomizerUserException($"Duplicate AP placement GUID '{placementProperty.Name}'.");
             }
 
-            return new ApManifestConfiguration(enabled, placements, forcedEvents, eventDataHash, merchantShop, startingWeaponIds);
+            return new ApManifestConfiguration(enabled, placements, forcedEvents, eventDataHash, merchantShop, startingWeaponIds, startingAttachmentIds);
         }
 
         // A placement is either the legacy bare item id (quantity 1) or an

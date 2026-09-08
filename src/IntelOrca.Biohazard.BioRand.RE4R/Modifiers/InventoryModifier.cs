@@ -55,12 +55,25 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             foreach (var weapon in weapons)
             {
                 var weaponClass = weapon.Definition.Class ?? string.Empty;
-                // Skip if we've already added a weapon of this class
-                if (addedClasses.Contains(weaponClass))
+                // The class dedupe exists to stop two rolled GUNS of one
+                // class. Attachments ride the Start discovery too and all
+                // share an empty class, so only weapons take part - two
+                // starting attachments must both land. The ammo roll is
+                // weapons-only for the same reason: a classless attachment
+                // used to pull a random unfiltered ammo stack in with it.
+                var isWeapon = weapon.Definition.Kind == ItemKinds.Weapon;
+                if (isWeapon)
+                {
+                    if (addedClasses.Contains(weaponClass))
+                        continue;
+
+                    addedClasses.Add(weaponClass);
+                }
+
+                inventory.AddItem(new Item(weapon.Definition.Id));
+                if (!isWeapon)
                     continue;
 
-                addedClasses.Add(weaponClass);
-                inventory.AddItem(new Item(weapon.Definition.Id));
                 var ammo = itemRandomizer.GetRandomItemDefinition(rng, ItemKinds.Ammo, weapon.Definition.Class);
                 if (ammo != null)
                 {
@@ -95,7 +108,8 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
         private void AddStartingArsenal(ChainsawRandomizer randomizer, ChainsawPlayerInventory inventory, ItemRandomizer itemRandomizer, RandomizerLogger logger)
         {
             var startingWeaponIds = randomizer.ApManifestConfiguration.StartingWeaponIds;
-            if (startingWeaponIds.Count == 0)
+            var startingAttachmentIds = randomizer.ApManifestConfiguration.StartingAttachmentIds ?? [];
+            if (startingWeaponIds.Count == 0 && startingAttachmentIds.Count == 0)
                 return;
 
             var itemData = ChainsawItemData.FromRandomizer(randomizer);
@@ -114,6 +128,21 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                     inventory.AddItem(new Item(ammo.Id));
                 }
                 logger.LogLine($"Starting arsenal: {definition}" + (ammo != null ? $" (+{ammo})" : ""));
+            }
+
+            // [Starting attachments] Rolled by the generator beside the guns
+            // and added the same way, minus the ammo lookup (attachments have
+            // no ammo class). MarkItemPlaced mirrors the guns so BioRand's
+            // own rolls never mint a duplicate.
+            foreach (var startingAttachmentId in startingAttachmentIds)
+            {
+                var definition = ItemDefinitionRepository.Default.Find(startingAttachmentId);
+                if (definition == null)
+                    continue;
+
+                inventory.AddItem(new Item(definition.Id));
+                itemRandomizer.MarkItemPlaced(definition.Id);
+                logger.LogLine($"Starting attachment: {definition}");
             }
 
             inventory.UpdateWeapons(itemData);
