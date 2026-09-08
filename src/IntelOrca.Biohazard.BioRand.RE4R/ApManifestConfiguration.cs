@@ -6,7 +6,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
 {
     internal sealed class ApManifestConfiguration
     {
-        public static readonly ApManifestConfiguration Disabled = new(false, [], null, null, null);
+        public static readonly ApManifestConfiguration Disabled = new(false, [], null, null, null, null);
 
         public bool Enabled { get; }
         public IReadOnlyDictionary<Guid, ApPlacement> Placements { get; }
@@ -18,6 +18,13 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
         /// id assignment and the exclusion policy; the fork consumes both.
         /// </summary>
         public ApMerchantShopConfiguration? MerchantShop { get; }
+
+        /// <summary>
+        /// The AP-aware Trade tab (Trade takeover, Phase 2). Null when the
+        /// manifest predates the feature or the seed leaves the tab to
+        /// BioRand: the trade post-pass then does nothing at all.
+        /// </summary>
+        public ApTradeShopConfiguration? TradeShop { get; }
 
         /// <summary>
         /// The complete event set Archipelago chose at generation time, as event
@@ -57,6 +64,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
         private ApManifestConfiguration(bool enabled, Dictionary<Guid, ApPlacement> placements,
             IReadOnlyList<string>? forcedEvents, string? eventDataHash,
             ApMerchantShopConfiguration? merchantShop,
+            ApTradeShopConfiguration? tradeShop,
             IReadOnlyList<int>? startingWeaponIds = null,
             IReadOnlyList<int>? startingAttachmentIds = null)
         {
@@ -65,6 +73,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
             ForcedEvents = forcedEvents;
             EventDataHash = eventDataHash;
             MerchantShop = merchantShop;
+            TradeShop = tradeShop;
             StartingWeaponIds = startingWeaponIds ?? [];
             StartingAttachmentIds = startingAttachmentIds;
         }
@@ -107,10 +116,13 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
             var forcedEvents = GetForcedEvents(root);
             var eventDataHash = GetString(root, "ap-event-data-hash");
             var merchantShop = ApMerchantShopConfiguration.FromJson(root);
+            var tradeShop = ApTradeShopConfiguration.FromJson(root);
             if (forcedEvents != null && !enabled)
                 throw new RandomizerUserException("'ap-forced-events' requires 'ap-mode'.");
             if (merchantShop != null && !enabled)
                 throw new RandomizerUserException("'ap-merchant-shop' requires 'ap-mode'.");
+            if (tradeShop != null && !enabled)
+                throw new RandomizerUserException("'ap-trade-shop' requires 'ap-mode'.");
             if (!root.TryGetProperty("ap-placements", out var placementsElement))
             {
                 return enabled
@@ -130,7 +142,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
                     throw new RandomizerUserException($"Duplicate AP placement GUID '{placementProperty.Name}'.");
             }
 
-            return new ApManifestConfiguration(enabled, placements, forcedEvents, eventDataHash, merchantShop, startingWeaponIds, startingAttachmentIds);
+            return new ApManifestConfiguration(enabled, placements, forcedEvents, eventDataHash, merchantShop, tradeShop, startingWeaponIds, startingAttachmentIds);
         }
 
         // A placement is either the legacy bare item id (quantity 1) or an

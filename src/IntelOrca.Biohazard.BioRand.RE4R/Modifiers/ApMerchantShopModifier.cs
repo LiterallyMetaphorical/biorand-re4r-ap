@@ -61,9 +61,52 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
         // donor frame (FlamethrowerPatch mints from the same template), and
         // the mesh swap targets the logo that ap_placeholder_model.zip
         // installs over sm75_304.
-        private const string ApCheckShopModelPrefabPath = "natives/stm/_chainsaw/appsystem/prefab/gui/ingameshop/itemmodel/ingameshop_itemmodel_ap_check_00.pfb.17";
-        private const string ApCheckShopModelPrefabRef = "_chainsaw/appsystem/prefab/gui/ingameshop/itemmodel/ingameshop_itemmodel_ap_check_00.pfb";
+        // One minted prefab PER stand-in (2026-09-02). Every stand-in used to
+        // share ingameshop_itemmodel_ap_check_00.pfb, whose single GameObject
+        // carries one name - and the shop showed the AP model for exactly one
+        // stand-in per session on the shelf and for none on the trade tab,
+        // with every entry verified pointing at that one shared file in the
+        // patched pak. Vanilla gives every item its own prefab and its own
+        // object name, so the takeover now does the same: file and object are
+        // both named after the item id.
+        private const string ApCheckShopModelPrefabDir = "_chainsaw/appsystem/prefab/gui/ingameshop/itemmodel/";
+        private static string ApCheckShopModelPrefabRef(int itemId)
+            => $"{ApCheckShopModelPrefabDir}ingameshop_itemmodel_ap_check_{itemId}.pfb";
+        private static string ApCheckShopModelPrefabPath(int itemId)
+            => $"natives/stm/{ApCheckShopModelPrefabRef(itemId)}.17";
+        private static string ApCheckShopModelObjectName(int itemId)
+            => $"InGameShop_ItemModel_ap_check_{itemId}";
         private const string ShopModelDonorPrefabPath = "natives/stm/_chainsaw/appsystem/prefab/gui/ingameshop/itemmodel/ingameshop_itemmodel_sm70_500_00.pfb.17";
+
+        // [Key item models, 2026-09-03] A local check shows its real item's
+        // model: the mod hands the game the real id and the game instantiates
+        // that id's model entry. Key items have no entry (vanilla never sells
+        // them), so those rows showed nothing. Every such item now gets a
+        // shop prefab minted from the donor with the item's own mesh, read
+        // from the valuables-tab prefab that every key item has; a row in
+        // both main model tables; and a framing row in the merchant's model
+        // param table cloned from a vanilla key item's (the Level 3 Keycard:
+        // a flat card, square-on, offset (0.34, 0.004, 0.15), no tilt).
+        // Items with no valuables-tab prefab (the bonus weapons, the gold
+        // case) are left to the AP logo, and the mod refuses to swap a row to
+        // an item the game cannot model.
+        private const string KeyTreasurePrefabDir = "natives/stm/_chainsaw/appsystem/prefab/gui/keytreasure/itemmodel/";
+        private const string ShopItemModelParamPathMain = "natives/stm/_chainsaw/appsystem/character/ch2a7z0/userdata/weaponmerchantitemmodelparamuserdata.user.2";
+        private const int ShopModelParamTemplateItemId = 119214400;
+        private static string ApItemShopModelPrefabRef(int itemId)
+            => $"{ApCheckShopModelPrefabDir}ingameshop_itemmodel_ap_item_{itemId}.pfb";
+        private static string ApItemShopModelPrefabPath(int itemId)
+            => $"natives/stm/{ApItemShopModelPrefabRef(itemId)}.17";
+        private static string ApItemShopModelObjectName(int itemId)
+            => $"InGameShop_ItemModel_ap_item_{itemId}";
+
+        // sm7x prop ids are 112000000 + 1600 * (1000 * (family - 70) + index),
+        // so the mesh family and index fall straight out of the id.
+        private static string MeshNameOf(int itemId)
+        {
+            var index = (itemId - 112000000) / 1600;
+            return $"sm{70 + index / 1000}_{index % 1000:000}";
+        }
         private const string ApLogoMeshPath = "_chainsaw/environment/sm/sm7x/sm75/sm75_304/sm75_304_00.mesh";
         private const string ApLogoMaterialPath = "_chainsaw/environment/sm/sm7x/sm75/sm75_304/sm75_304_00_mat.mdf2";
         private const string ItemNameMsgPath = "natives/stm/_chainsaw/message/mes_main_item/ch_mes_main_item_name.msg.22";
@@ -72,27 +115,377 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
         public override void Apply(ChainsawRandomizer randomizer, RandomizerLogger logger)
         {
             var manifest = randomizer.ApManifestConfiguration;
-            if (!manifest.Enabled || manifest.MerchantShop == null)
+            if (!manifest.Enabled)
                 return;
             if (randomizer.Campaign != Campaign.Leon)
                 return;
+            // The two tabs are gated SEPARATELY. A room can legitimately turn
+            // the buy tab off and keep the Trade takeover on
+            // (merchant_checks_per_chapter: 0 with the gear shuffle still on),
+            // and an early return on a null MerchantShop would silently leave
+            // that room's Trade tab exactly as BioRand made it - vanilla stock,
+            // no check slots, and a player wondering where the feature went.
+            if (manifest.MerchantShop == null && manifest.TradeShop == null)
+                return;
 
-            var config = manifest.MerchantShop;
             var fileRepository = randomizer.FileRepository;
             var shop = ChainsawMerchantShop.FromData(fileRepository, randomizer.Campaign);
 
-            logger.Push("AP merchant shop");
-            StripExcludedItems(shop, config, logger);
-            StripExtraContentConversions(fileRepository, config, logger);
-            var captionRng = randomizer.GetRng("modifier/apmerchantcaption");
-            var rowCaptionMsgIds = MintRows(fileRepository, config, captionRng, logger);
-            BakeCheckText(fileRepository, config, logger);
-            AddCheckRows(shop, config, rowCaptionMsgIds, logger);
-            AddStockAdditions(shop, config, logger);
-            RestockStaples(shop, config, logger);
-            logger.Pop();
+            if (manifest.MerchantShop is { } config)
+            {
+                logger.Push("AP merchant shop");
+                StripExcludedItems(shop, config, logger);
+                StripExtraContentConversions(fileRepository, config, logger);
+                var captionRng = randomizer.GetRng("modifier/apmerchantcaption");
+                var rowCaptionMsgIds = MintRows(fileRepository, config, captionRng, logger);
+                BakeCheckText(fileRepository, config, logger);
+                AddCheckRows(shop, config, rowCaptionMsgIds, logger);
+                AddStockAdditions(shop, config, logger);
+                RestockStaples(shop, config, logger);
+                logger.Pop();
+            }
+
+            // [Trade takeover, Phase 2] The tab next door. Deliberately after
+            // the buy tab and on the same ChainsawMerchantShop instance, so
+            // both halves land in one Save.
+            if (manifest.TradeShop is { } tradeConfig)
+            {
+                logger.Push("AP merchant trade");
+                ApplyTradeTab(shop, fileRepository, tradeConfig, logger);
+                logger.Pop();
+            }
 
             shop.Save(fileRepository);
+        }
+
+        // [Trade takeover, Phase 2] Reward-id layout. The measured budget is
+        // ids 0-31 (id 32 registers but its claim does NOT survive a
+        // save/reload - live, 2026-08-31, MERCHANT_TRADE_DESIGN.md 4.6.5), and
+        // a claim that does not persist re-arms the slot on reload, which
+        // double-charges the player for a check the server already banked. So
+        // check slots take the LOWEST ids and the exchange rows sit above
+        // them: the claimable half of the tab is as far from the edge as it
+        // can get.
+        private const int TradeCheckSlotFirstRewardId = 0;
+
+        // The exchange row's item. Selecting it by "the first unlimited row"
+        // was WRONG and a real patch run caught it: vanilla's Trade tab has
+        // TWO _RecieveType 1 rows - Velvet Blue (this) and the Gold Token
+        // (119288000) - and the Gold Token comes FIRST. That logic repriced
+        // the Gold Token to the Velvet Blue's spinel cost and stripped the
+        // actual Velvet Blue. It only looked correct in testing because
+        // BioRand's own trade randomization had already rewritten the table
+        // before this pass ran; with that randomization off, it would ship.
+        //
+        // The row is now WRITTEN, not preserved, so nothing depends on what
+        // survived upstream. The price is the seed's (manifest), the identity
+        // is the game's (this constant), same split as the drop catalogs.
+        private const int VelvetBlueItemId = 120864000;
+
+        // The OTHER vanilla unlimited exchange row, kept rather than stripped
+        // (Cam, 2026-08-31). Gold Tokens cost 3 spinel and are infinitely
+        // claimable in vanilla, so preserving the row changes nothing - it is
+        // vanilla functionality surviving the takeover, not a new lever.
+        //
+        // The 2026-08-31 exchange haircut deliberately does NOT apply. That
+        // haircut prices the spinel -> pesetas loop, and Gold Token has no
+        // value entry: it cannot be sold at all, so there is no loop to price.
+        // It is also NOT a money faucet for the same reason, which is why it
+        // leaves the 2,500-per-spinel invariant alone.
+        //
+        // Its window is vanilla's too. Everything else this pass writes is
+        // always-visible because the mod owns check gating, but this row is
+        // not a check - it is vanilla stock, so it keeps vanilla's chapters.
+        private const int GoldTokenItemId = 119288000;
+        private const int GoldTokenSpinel = 3;
+        private const int GoldTokenStartChapter = 10;
+        private const int GoldTokenEndChapter = 16;
+
+        // What a trade slot says when it has nothing to show (Cam's wording,
+        // 2026-09-02). The pak bakes every slot open because at patch time
+        // nothing knows which slots will hold a check on a given day; the mod
+        // closes the empty ones at runtime and points them at this text. It
+        // is also what the tab reads with the mod absent, so it has to be
+        // honest on its own.
+        private const string EmptyTradeSlotName = "[AP] Nothing to Trade";
+        private const string EmptyTradeSlotCaption =
+            "Nothing to Trade here yet, Stranger -\r\ncome find me again later for more.";
+
+        // A check's caption: the buy tab's line, so the Merchant is one
+        // character across both tabs (Cam, 2026-09-02). For a LOCAL check the
+        // mod swaps in the item's own caption at runtime, as the buy tab does.
+        private const string TradeCheckCaption =
+            "Not from this village, nor this world.\r\nThe Merchant is holding it for a stranger.";
+
+        /// <summary>
+        /// Rewrite the Trade tab: strip what the multiworld now holds, keep the
+        /// exchange, and mint the rotating check window.
+        ///
+        /// The strip is by ROW TYPE, not by item id. Every vanilla one-shot row
+        /// goes - all eleven, the Fighting Knife included - and only the single
+        /// unlimited Velvet Blue row survives. That is stricter than matching
+        /// stripped-item-ids and it is deliberate: a row this pass fails to
+        /// remove sells a player an item the multiworld is also holding, and
+        /// the id list can only ever describe what the apworld KNOWS it pooled.
+        /// The list is still checked, so a disagreement is logged rather than
+        /// silently absorbed.
+        /// </summary>
+        private static void ApplyTradeTab(
+            ChainsawMerchantShop shop,
+            FileRepository fileRepository,
+            ApTradeShopConfiguration config,
+            RandomizerLogger logger)
+        {
+            var settings = shop.Rewards._Settings;
+
+            // Everything the tab had goes; the exchange rows are written from
+            // scratch below. Nothing is "preserved", so this pass does not care
+            // what BioRand's own trade randomization left behind, and there is
+            // no survivor to pick wrongly.
+            var stripped = settings.ToArray();
+            foreach (var row in stripped)
+            {
+                var note = config.StrippedItemIds.Contains(row._RewardItemId)
+                    ? ""
+                    : " (NOT in the room's strip list)";
+                logger.LogLine(
+                    $"Stripped trade row {row._RewardId}: item {row._RewardItemId} " +
+                    $"at {row._SpinelCount} spinel{note}");
+            }
+            var unstripped = config.StrippedItemIds
+                .Where(itemId => !stripped.Any(row => row._RewardItemId == itemId))
+                .ToArray();
+            if (unstripped.Length > 0)
+            {
+                // Not fatal: the room may pool an item whose row this build of
+                // the game does not carry. Worth a line so a real drift is
+                // visible in the log rather than inferred from a bug report.
+                logger.LogLine(
+                    "Room expected to strip item id(s) with no vanilla trade row: " +
+                    string.Join(", ", unstripped));
+            }
+
+            // Every stand-in needs to be a real item before a slot can show it:
+            // definition, message setting, the key/treasure GUI resource, and
+            // (since 2026-09-02, parity with the shelf) a shop MODEL entry. The
+            // trade tab instantiates a selected row's 3D model through the same
+            // InGameShopManager path the buy tab uses, and a stand-in with no
+            // model entry simply shows nothing. With the entry pointed at the
+            // minted AP prefab, a remote tile shows the Archipelago logo and
+            // the mod swaps a local tile's model to its real item, exactly as
+            // the shelf rows do.
+            var slotItemIds = config.Slots.Select(slot => slot.ItemId).ToArray();
+            if (slotItemIds.Length > 0)
+            {
+                CopyAoEntries(fileRepository, slotItemIds, ItemDefinitionPathAo, [ItemDefinitionPathMain], "_Datas", "_ItemId");
+                CopyAoEntries(fileRepository, slotItemIds, ItemMessagePathAo, [ItemMessagePathMain], "_Settings", "_ItemId");
+                CopyAoEntries(fileRepository, slotItemIds, KeyTreasureResourcePathAo, [KeyTreasureResourcePathMain], "_Settings", "_ItemId");
+                CopyAoEntries(fileRepository, slotItemIds, ShopItemModelPathAo, [ShopItemModelPath1st, ShopItemModelPath2nd], "_Datas", "_ItemId");
+                RepointStandinShopModels(fileRepository, slotItemIds, logger);
+                MintShopModelsForLocalItems(fileRepository, config.Checks.Select(check => check.ItemId), logger);
+            }
+
+            settings.Clear();
+
+            var rewardId = TradeCheckSlotFirstRewardId;
+            foreach (var slot in config.Slots)
+            {
+                settings.Add(new chainsaw.InGameShopRewardSingleSetting
+                {
+                    _Enable = true,
+                    _RewardId = rewardId++,
+                    _RewardItemId = slot.ItemId,
+                    _ItemCount = 1,
+                    _SpinelCount = slot.PriceSpinel,
+                    // One-shot. The mod un-claims a slot with
+                    // setRewardProgress(id, 0) to rotate the next check onto
+                    // it - proven live, 4.6.5 round 4 - so "unlimited" would
+                    // hand out an infinite supply of one check instead.
+                    _RecieveType = 0,
+                    _Progress = 0,
+                    _DisplaySetting = AlwaysVisible(),
+                });
+            }
+            if (config.Slots.Count > 0)
+            {
+                logger.LogLine(
+                    $"Minted {config.Slots.Count} trade check slot(s) at reward ids " +
+                    $"{TradeCheckSlotFirstRewardId}-{rewardId - 1} for {config.Checks.Count} check(s)");
+            }
+
+            foreach (var gem in config.Gems)
+            {
+                settings.Add(new chainsaw.InGameShopRewardSingleSetting
+                {
+                    _Enable = true,
+                    _RewardId = rewardId++,
+                    _RewardItemId = gem.ItemId,
+                    _ItemCount = 1,
+                    _SpinelCount = gem.Spinel,
+                    // Also one-shot, restocked the same way a check slot
+                    // rotates: the mod resets progress at chapter waypoints.
+                    // This replaced the old plan of nine to eighteen windowed
+                    // one-shot rows (4.6.5).
+                    _RecieveType = 0,
+                    _Progress = 0,
+                    _DisplaySetting = AlwaysVisible(),
+                });
+                logger.LogLine(
+                    $"Trade exchange: {gem.Name} (item {gem.ItemId}) at {gem.Spinel} spinel, " +
+                    $"reward id {rewardId - 1}");
+            }
+
+            var velvetBlueRewardId = rewardId++;
+            settings.Add(new chainsaw.InGameShopRewardSingleSetting
+            {
+                _Enable = true,
+                _RewardId = velvetBlueRewardId,
+                _RewardItemId = VelvetBlueItemId,
+                _ItemCount = 1,
+                _SpinelCount = config.VelvetBlueSpinel,
+                // Spinel's floor price, and the one slot that never needs
+                // restocking. Always-visible is a DELIBERATE departure from
+                // vanilla, which windows this row to chapters 12-16: section
+                // 4.5 wants the floor available from the start, since it is
+                // what gives spinel a value at all.
+                _RecieveType = 1,
+                _Progress = 0,
+                _DisplaySetting = AlwaysVisible(),
+            });
+            logger.LogLine(
+                $"Trade exchange: Velvet Blue (item {VelvetBlueItemId}) at " +
+                $"{config.VelvetBlueSpinel} spinel, unlimited, reward id {velvetBlueRewardId}");
+
+            // Vanilla's Gold Token row, preserved verbatim. Costs nothing
+            // structurally: it uses a real engine id, so unlike a check slot it
+            // never touches the 20 safe stand-ins, and the check window stays
+            // exactly as wide (MERCHANT_TRADE_DESIGN.md 4.6.11).
+            var goldTokenRewardId = rewardId++;
+            settings.Add(new chainsaw.InGameShopRewardSingleSetting
+            {
+                _Enable = true,
+                _RewardId = goldTokenRewardId,
+                _RewardItemId = GoldTokenItemId,
+                _ItemCount = 1,
+                _SpinelCount = GoldTokenSpinel,
+                _RecieveType = 1,
+                _Progress = 0,
+                _DisplaySetting = new chainsaw.InGameShopRewardDisplaySetting
+                {
+                    _Mode = 1,
+                    _StartTiming = GoldTokenStartChapter,
+                    _EndTiming = GoldTokenEndChapter,
+                },
+            });
+            logger.LogLine(
+                $"Trade exchange: Gold Token (item {GoldTokenItemId}) at {GoldTokenSpinel} spinel, " +
+                $"unlimited, chapters {GoldTokenStartChapter}-{GoldTokenEndChapter} (vanilla), " +
+                $"reward id {goldTokenRewardId}");
+
+            BakeTradeText(fileRepository, config, logger);
+        }
+
+        private static chainsaw.InGameShopRewardDisplaySetting AlwaysVisible()
+        {
+            // Mode 0 with no end timing is the vanilla "always" window (the
+            // Fighting Knife and Velvet Blue rows both use it). Chapter gating
+            // is the MOD's job here, not the pak's: a check's release chapter
+            // comes from server truth on every shop open, the same way the buy
+            // tab derives its shelf.
+            return new chainsaw.InGameShopRewardDisplaySetting
+            {
+                _Mode = 0,
+                _StartTiming = 0,
+                _EndTiming = -1,
+            };
+        }
+
+        /// <summary>
+        /// Baseline text for every trade slot, plus each CHECK's text baked at
+        /// the GUIDs the launcher assigned.
+        ///
+        /// Same split as the buy tab: the slot text is what the tab reads on
+        /// the first frame and if the mod is absent, and the per-check text is
+        /// what the mod points a slot at once it knows which check that slot is
+        /// showing. Strings are free, so every check gets its text up front
+        /// rather than the runtime inventing any.
+        /// </summary>
+        private static void BakeTradeText(
+            FileRepository fileRepository,
+            ApTradeShopConfiguration config,
+            RandomizerLogger logger)
+        {
+            if (config.Slots.Count == 0 && config.Checks.Count == 0)
+                return;
+
+            var itemMessage = fileRepository.DeserializeUserFile<chainsaw.ItemMessageIdSettingUserdata>(ItemMessagePathMain);
+            var nameBuilder = fileRepository.GetMsgFile(ItemNameMsgPath).ToBuilder();
+            var captionBuilder = fileRepository.GetMsgFile(ItemCaptionMsgPath).ToBuilder();
+
+            // The EMPTY-slot text, baked ONCE and shared by every slot. At the
+            // launcher's GUIDs when the manifest carries them (2026-09-02), so
+            // the mod can point an emptied slot back at this text instead of
+            // leaving it wearing the name of the check it just sold. An older
+            // manifest gets fresh GUIDs and the pre-fix look.
+            Guid emptyNameMsgId;
+            if (config.EmptySlotNameMsgGuid != Guid.Empty)
+            {
+                nameBuilder.Create(config.EmptySlotNameMsgGuid, "trade-slot-empty", EmptyTradeSlotName);
+                emptyNameMsgId = config.EmptySlotNameMsgGuid;
+            }
+            else
+            {
+                emptyNameMsgId = nameBuilder.Create(EmptyTradeSlotName).Guid;
+            }
+            Guid emptyCaptionMsgId;
+            if (config.EmptySlotCaptionMsgGuid != Guid.Empty)
+            {
+                captionBuilder.Create(config.EmptySlotCaptionMsgGuid, "trade-slot-empty:caption", EmptyTradeSlotCaption);
+                emptyCaptionMsgId = config.EmptySlotCaptionMsgGuid;
+            }
+            else
+            {
+                emptyCaptionMsgId = captionBuilder.Create(EmptyTradeSlotCaption).Guid;
+            }
+
+            foreach (var slot in config.Slots)
+            {
+                var setting = itemMessage._Settings.FirstOrDefault(x => x._ItemId == slot.ItemId)
+                    ?? throw new RandomizerUserException(
+                        $"Trade slot {slot.ItemId} has no item message setting to repoint.");
+                setting._NameMsgId = emptyNameMsgId;
+                setting._CaptionMsgId = emptyCaptionMsgId;
+            }
+
+            foreach (var check in config.Checks)
+            {
+                // Every trade check wears the [AP] tag, matching the buy tab's
+                // 2026-08-28 rule. A check carrying an engine item id is one of
+                // the player's OWN items and the mod dresses the slot as the
+                // real thing, but the tag stays: on this tab the price is
+                // spinel either way, so "it looks like a normal trade" would be
+                // the misleading reading.
+                //
+                // The display name arrives already shaped by the launcher's
+                // one naming rule for both tabs (2026-09-02, parity): your own
+                // item plain, someone else's as "<player>'s <item>". Nothing
+                // is appended here, so the two tabs cannot drift.
+                var display = string.IsNullOrWhiteSpace(check.DisplayName) ? "Archipelago Check" : check.DisplayName;
+                nameBuilder.Create(check.NameMsgGuid, check.Identity, $"[AP] {display}");
+                captionBuilder.Create(
+                    check.CaptionMsgGuid,
+                    check.Identity + ":caption",
+                    TradeCheckCaption);
+            }
+
+            fileRepository.SerializeUserFile(ItemMessagePathMain, itemMessage);
+            fileRepository.SetMsgFile(ItemNameMsgPath, nameBuilder.Build());
+            fileRepository.SetMsgFile(ItemCaptionMsgPath, captionBuilder.Build());
+            logger.LogLine(
+                $"Baked text for {config.Slots.Count} trade slot(s) and {config.Checks.Count} check(s); " +
+                (config.EmptySlotNameMsgGuid != Guid.Empty
+                    ? $"empty-slot text at {config.EmptySlotNameMsgGuid}"
+                    : "empty-slot text at fresh GUIDs (manifest carried none)"));
         }
 
         private static void StripExcludedItems(
@@ -258,6 +651,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             CopyAoEntries(fileRepository, slotItemIds, KeyTreasureResourcePathAo, [KeyTreasureResourcePathMain], "_Settings", "_ItemId");
             CopyAoEntries(fileRepository, slotItemIds, ShopItemModelPathAo, [ShopItemModelPath1st, ShopItemModelPath2nd], "_Datas", "_ItemId");
             RepointStandinShopModels(fileRepository, slotItemIds, logger);
+            MintShopModelsForLocalItems(fileRepository, config.Slots.Where(slot => !slot.Remote).Select(slot => slot.ItemId), logger);
 
             // Baseline text per row. The mod overwrites both at runtime the
             // moment it knows which check the row is showing, so this is what
@@ -286,7 +680,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                     // merchant sounds like one character across surfaces.
                     .Create(rolledBeads
                         ? BeadsCaption
-                        : "Not from this village, nor this world.\r\nThe merchant is holding it for a stranger.")
+                        : "Not from this village, nor this world.\r\nThe Merchant is holding it for a stranger.")
                     .Guid;
                 setting._NameMsgId = nameMsgId;
                 setting._CaptionMsgId = captionMsgId;
@@ -326,19 +720,25 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             var tagged = 0;
             foreach (var slot in config.Slots)
             {
-                // The 2D icon is code-derived from the item id, so a stand-in
-                // row cannot mark itself as an AP check with its picture - the
-                // name does it, in the same [AP] vocabulary the world markers
-                // use (Cam, 2026-08-16). A row wearing a real item needs no
-                // such marking, because it IS that item.
+                // EVERY check row wears the [AP] prefix (Cam, 2026-08-28,
+                // reversing the 2026-08-16 rule that a row wearing a real
+                // item needs no marking). Rotation changed what a row IS: a
+                // check row is one-shot, sends a location when bought, and
+                // re-labels into a DIFFERENT check after purchase - nothing
+                // the shop's own stock does - so a row that reads exactly
+                // like native stock lies about all three. The prefix is the
+                // same [AP] vocabulary the world markers use; scanning the
+                // shelf for it counts your checks. A LOCAL row keeps its
+                // real item's icon, model, and caption behind the tag: the
+                // identity stays native, only the promise is marked.
                 var wearsRealItem = !slot.Remote && slot.ItemId > 0;
-                var name = wearsRealItem ? slot.DisplayName : $"[AP] {slot.DisplayName}";
-                if (!wearsRealItem)
+                var name = $"[AP] {slot.DisplayName}";
+                if (wearsRealItem)
                     tagged++;
 
                 var caption = slot.Remote
-                    ? $"{slot.PlayerName}'s item, found in your world.\r\nBuying it sends it to them and refunds\r\na gemstone of equal value."
-                    : "Your own item, held by the merchant.\r\nBuying it delivers it to you.";
+                    ? $"{slot.PlayerName}'s item, found in your world.\r\nBuying it sends it to them and refunds\r\nyou in spinel."
+                    : "Your own item, held by the Merchant.\r\nBuying it delivers it to you.";
 
                 nameBuilder.Create(slot.NameMsgGuid, slot.Identity, name);
                 captionBuilder.Create(slot.CaptionMsgGuid, slot.Identity + ":caption", caption);
@@ -347,8 +747,8 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             fileRepository.SetMsgFile(ItemCaptionMsgPath, captionBuilder.Build());
 
             logger.LogLine(
-                $"Baked text for {config.Slots.Count} check(s); {tagged} wear the [AP] tag, "
-                + $"{config.Slots.Count - tagged} wear their real item's name");
+                $"Baked text for {config.Slots.Count} check(s), all wearing the [AP] tag; "
+                + $"{tagged} keep their real item's name behind it");
         }
 
         // The cloned setting entries inherit the placeholder's Separate Ways
@@ -363,32 +763,20 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             IReadOnlyList<int> slotItemIds,
             RandomizerLogger logger)
         {
+            // One prefab per stand-in, minted if absent. Both tabs call this
+            // (the shelf first, the trade window after it, or the trade window
+            // alone when the buy tab is off); ids never overlap between them,
+            // and a repeated call for the same id is a no-op.
             var donor = fileRepository.GetFile(ShopModelDonorPrefabPath)
                 ?? throw new RandomizerUserException(
                     $"AP merchant shop: donor shop prefab missing: '{ShopModelDonorPrefabPath}'.");
-            fileRepository.SetFile(ApCheckShopModelPrefabPath, donor);
-
-            fileRepository.ModifyPfbFile(ApCheckShopModelPrefabPath, scene =>
+            var minted = 0;
+            foreach (var itemId in slotItemIds)
             {
-                var gameObjectTarget = scene.Children.OfType<RszGameObject>().FirstOrDefault()!;
-                gameObjectTarget = gameObjectTarget.WithName("InGameShop_ItemModel_ap_check_00");
-                scene = scene.UpdateGameObject(gameObjectTarget);
-                return scene;
-            });
-
-            fileRepository.ModifyPfbFile(ApCheckShopModelPrefabPath, scene =>
-            {
-                var gameObjectP1 = scene.Children.OfType<RszGameObject>().FirstOrDefault()!;
-                var gameObjectTarget = gameObjectP1.Children.OfType<RszGameObject>().FirstOrDefault()!;
-                var component = gameObjectTarget.FindComponent("via.render.Mesh")!;
-                component = component
-                    .Set("Mesh", new RszResourceNode(ApLogoMeshPath))
-                    .Set("Material", new RszResourceNode(ApLogoMaterialPath));
-                gameObjectTarget = gameObjectTarget.AddOrUpdateComponent(component);
-                gameObjectP1 = gameObjectP1.AddOrUpdateChild(gameObjectTarget);
-                scene = scene.UpdateGameObject(gameObjectP1);
-                return scene;
-            });
+                if (MintShopPrefab(fileRepository, donor, ApCheckShopModelPrefabPath(itemId),
+                        ApCheckShopModelObjectName(itemId), ApLogoMeshPath, ApLogoMaterialPath))
+                    minted++;
+            }
 
             var slotIdSet = slotItemIds.ToHashSet();
             foreach (var path in new[] { ShopItemModelPath1st, ShopItemModelPath2nd })
@@ -399,15 +787,175 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                     for (var i = 0; i < items.Length; i++)
                     {
                         var node = items[i];
-                        if (!slotIdSet.Contains(node.Get<int>("_ItemId")))
+                        var itemId = node.Get<int>("_ItemId");
+                        if (!slotIdSet.Contains(itemId))
                             continue;
-                        items = items.SetItem(i, node.Set("_Prefab.Path", ApCheckShopModelPrefabRef));
+                        items = items.SetItem(i, node.Set("_Prefab.Path", ApCheckShopModelPrefabRef(itemId)));
                     }
                     return root.Set("_Datas", items);
                 });
             }
 
-            logger.LogLine($"Shop model: {slotItemIds.Count} stand-in row(s) point at the minted AP prefab");
+            logger.LogLine(
+                $"Shop model: {slotItemIds.Count} stand-in row(s) point at their own minted AP prefab " +
+                $"({minted} minted this pass)");
+        }
+
+        // The donor's frame (root object + DispModel child) with the mesh and
+        // material swapped. False when the prefab already exists: both tabs
+        // mint, and a repeated id is a no-op.
+        private static bool MintShopPrefab(
+            FileRepository fileRepository,
+            byte[] donor,
+            string prefabPath,
+            string objectName,
+            string meshPath,
+            string materialPath)
+        {
+            if (fileRepository.GetFile(prefabPath) != null)
+                return false;
+            fileRepository.SetFile(prefabPath, donor);
+
+            fileRepository.ModifyPfbFile(prefabPath, scene =>
+            {
+                var gameObjectTarget = scene.Children.OfType<RszGameObject>().FirstOrDefault()!;
+                gameObjectTarget = gameObjectTarget.WithName(objectName);
+                scene = scene.UpdateGameObject(gameObjectTarget);
+                return scene;
+            });
+
+            fileRepository.ModifyPfbFile(prefabPath, scene =>
+            {
+                var gameObjectP1 = scene.Children.OfType<RszGameObject>().FirstOrDefault()!;
+                var gameObjectTarget = gameObjectP1.Children.OfType<RszGameObject>().FirstOrDefault()!;
+                var component = gameObjectTarget.FindComponent("via.render.Mesh")!;
+                component = component
+                    .Set("Mesh", new RszResourceNode(meshPath))
+                    .Set("Material", new RszResourceNode(materialPath));
+                gameObjectTarget = gameObjectTarget.AddOrUpdateComponent(component);
+                gameObjectP1 = gameObjectP1.AddOrUpdateChild(gameObjectTarget);
+                scene = scene.UpdateGameObject(gameObjectP1);
+                return scene;
+            });
+            return true;
+        }
+
+        // A model entry for every local check item that lacks one. See the
+        // note at KeyTreasurePrefabDir.
+        private static void MintShopModelsForLocalItems(
+            FileRepository fileRepository,
+            IEnumerable<int> localItemIds,
+            RandomizerLogger logger)
+        {
+            var wanted = localItemIds.Where(id => id > 0).Distinct().OrderBy(id => id).ToList();
+            if (wanted.Count == 0)
+                return;
+
+            var modelled = new HashSet<int>();
+            foreach (var path in new[] { ShopItemModelPath1st, ShopItemModelPath2nd })
+            {
+                var root = fileRepository.GetUserFile(path).GetObjects(fileRepository.TypeRepository)[0];
+                foreach (var node in root.Get<RszArrayNode>("_Datas").OfType<RszObjectNode>())
+                    modelled.Add(node.Get<int>("_ItemId"));
+            }
+            var missing = wanted.Where(id => !modelled.Contains(id)).ToList();
+            if (missing.Count == 0)
+                return;
+
+            var donor = fileRepository.GetFile(ShopModelDonorPrefabPath)
+                ?? throw new RandomizerUserException(
+                    $"AP merchant shop: donor shop prefab missing: '{ShopModelDonorPrefabPath}'.");
+            var minted = new List<int>();
+            var skipped = new List<string>();
+            foreach (var itemId in missing)
+            {
+                var keyTreasurePath = $"{KeyTreasurePrefabDir}keytreasure_itemmodel_{MeshNameOf(itemId)}.pfb.17";
+                if (fileRepository.GetFile(keyTreasurePath) == null)
+                {
+                    skipped.Add($"{itemId} (no valuables-tab prefab)");
+                    continue;
+                }
+                var scene = fileRepository.GetPfbFile(keyTreasurePath).ToBuilder(fileRepository.TypeRepository).Scene;
+                RszObjectNode? meshComponent = null;
+                foreach (var gameObject in scene.Children.OfType<RszGameObject>())
+                {
+                    meshComponent = FindDispModelMesh(gameObject);
+                    if (meshComponent != null)
+                        break;
+                }
+                var meshPath = meshComponent?.Get<RszResourceNode>("Mesh").Value;
+                var materialPath = meshComponent?.Get<RszResourceNode>("Material").Value;
+                if (string.IsNullOrEmpty(meshPath) || string.IsNullOrEmpty(materialPath))
+                {
+                    skipped.Add($"{itemId} (valuables-tab prefab carries no DispModel mesh)");
+                    continue;
+                }
+                MintShopPrefab(fileRepository, donor, ApItemShopModelPrefabPath(itemId),
+                    ApItemShopModelObjectName(itemId), meshPath, materialPath);
+                minted.Add(itemId);
+            }
+
+            if (minted.Count > 0)
+            {
+                foreach (var path in new[] { ShopItemModelPath1st, ShopItemModelPath2nd })
+                {
+                    fileRepository.ModifyUserFile(path, root =>
+                    {
+                        var items = root.Get<RszArrayNode>("_Datas");
+                        var template = items.OfType<RszObjectNode>().First();
+                        var existing = items.OfType<RszObjectNode>().Select(x => x.Get<int>("_ItemId")).ToHashSet();
+                        foreach (var itemId in minted)
+                        {
+                            if (existing.Contains(itemId))
+                                continue;
+                            items = items.Add(template
+                                .Set("_ItemId", itemId)
+                                .Set("_Prefab.Path", ApItemShopModelPrefabRef(itemId)));
+                        }
+                        return root.Set("_Datas", items);
+                    });
+                }
+                fileRepository.ModifyUserFile(ShopItemModelParamPathMain, root =>
+                {
+                    var items = root.Get<RszArrayNode>("_ItemDatas");
+                    var template = items.OfType<RszObjectNode>()
+                        .FirstOrDefault(x => x.Get<int>("_ItemID") == ShopModelParamTemplateItemId)
+                        ?? throw new RandomizerUserException(
+                            $"AP merchant shop: framing template item {ShopModelParamTemplateItemId} not found in '{ShopItemModelParamPathMain}'.");
+                    var existing = items.OfType<RszObjectNode>().Select(x => x.Get<int>("_ItemID")).ToHashSet();
+                    foreach (var itemId in minted)
+                    {
+                        if (existing.Contains(itemId))
+                            continue;
+                        items = items.Add(template.Set("_ItemID", itemId));
+                    }
+                    return root.Set("_ItemDatas", items);
+                });
+            }
+
+            var line = $"Shop model: {minted.Count} local check item(s) had no model entry and got one minted from their valuables-tab mesh";
+            if (minted.Count > 0)
+                line += $" ({string.Join(", ", minted)})";
+            if (skipped.Count > 0)
+                line += $"; {skipped.Count} left to the AP logo: {string.Join(", ", skipped)}";
+            logger.LogLine(line);
+        }
+
+        private static RszObjectNode? FindDispModelMesh(RszGameObject gameObject)
+        {
+            if (gameObject.Name == "DispModel")
+            {
+                var mesh = gameObject.FindComponent("via.render.Mesh");
+                if (mesh != null)
+                    return mesh;
+            }
+            foreach (var child in gameObject.Children.OfType<RszGameObject>())
+            {
+                var found = FindDispModelMesh(child);
+                if (found != null)
+                    return found;
+            }
+            return null;
         }
 
         private static void CopyAoEntries(

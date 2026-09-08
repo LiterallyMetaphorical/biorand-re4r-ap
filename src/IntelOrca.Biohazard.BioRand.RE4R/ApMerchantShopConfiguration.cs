@@ -15,7 +15,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
     ///     Biosensor Scope class). Rows keep their sell prices; purchasable
     ///     rows are parked behind the obtained-once gate instead.
     ///   - tiers: classification -> peseta price (the credit-check economy;
-    ///     refund gem ids ride the launcher -> mod room file, not this).
+    ///     refund ids and counts ride the launcher -> mod room file, not this).
     ///   - rows: the SHELF. One catalog row per entry, each with a FIXED tier
     ///     price. There are at most twenty because that is how many usable
     ///     stand-in ids exist, and they are a display window, not a home.
