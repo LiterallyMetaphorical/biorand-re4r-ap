@@ -216,7 +216,20 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Services
                 attachmentCandidates.Add(secondaryWeaponDefinition);
             }
 
-            AddItem(0, itemRandomizer.GetRandomWeapon(rng, ItemClasses.Knife, allowReoccurance: false));
+            // [Pool knives] AP seeds pin the starter to the Combat Knife
+            // (Cam, 2026-08-28): the Fighting and Primal Knives are
+            // multiworld items now, so the opening knife stays the vanilla
+            // one and the upgrades arrive as checks. Plain BioRand keeps
+            // its random knife roll.
+            if (randomizer.ApManifestConfiguration.Enabled)
+            {
+                AddItem(0, ItemDefinitionRepository.Default.Find(ItemIds.CombatKnife));
+                itemRandomizer.MarkItemPlaced(ItemIds.CombatKnife);
+            }
+            else
+            {
+                AddItem(0, itemRandomizer.GetRandomWeapon(rng, ItemClasses.Knife, allowReoccurance: false));
+            }
             foreach (var weapon in attachmentCandidates)
             {
                 if (weapon != null && rng.NextProbability(50))

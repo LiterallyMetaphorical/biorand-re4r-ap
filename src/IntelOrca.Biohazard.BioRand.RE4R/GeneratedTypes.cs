@@ -930,6 +930,35 @@ namespace chainsaw
         public System.Collections.Generic.List<int> _TargetItemIds { get; set; } = [];
     }
 
+    // The Extra Content conversion table: which entitlement (BonusId) turns
+    // into which in-game reward. _ItemIds is the weapons lane - exactly the
+    // bonus guns plus the Primal Knife in the shipped game - and removing a
+    // row here is what closes the Extra Content purchase route for a
+    // scattered gun. Layout read from rszre4_v6 on 2026-08-28; the other
+    // five lanes (costumes, accessories, figures, artwork, photo styles)
+    // ride along untouched.
+    internal class ExShopIDConvertUserData
+    {
+        public System.Collections.Generic.List<chainsaw.ExShopIDConvertUserData.ExShopIDConvertData> _ItemIds { get; set; } = [];
+        public System.Collections.Generic.List<chainsaw.ExShopIDConvertUserData.ExShopIDConvertData> _CostumeIds { get; set; } = [];
+        public System.Collections.Generic.List<chainsaw.ExShopIDConvertUserData.ExShopIDConvertData> _AccessoryIds { get; set; } = [];
+        public System.Collections.Generic.List<chainsaw.ExShopIDConvertUserData.ExShopIDConvertData> _FigureIds { get; set; } = [];
+        public System.Collections.Generic.List<chainsaw.ExShopIDConvertUserData.ExShopIDConvertData> _ArtWorkIds { get; set; } = [];
+        public System.Collections.Generic.List<chainsaw.ExShopIDConvertUserData.ExShopIDConvertData> _PhotoStyleIds { get; set; } = [];
+
+        public class ExShopIDConvertData
+        {
+            public System.Int32 BonusId { get; set; }
+            public System.Int32 Category { get; set; }
+            public System.Int32 ItemId { get; set; }
+            public System.Int32 CostumeId { get; set; }
+            public System.Int32 AccessoryId { get; set; }
+            public System.Int32 FigureId { get; set; }
+            public System.Int32 ArtWorkId { get; set; }
+            public System.Int32 PhotoStyleId { get; set; }
+        }
+    }
+
     internal class ItemDefinitionUserData
     {
         public System.Collections.Generic.List<chainsaw.ItemDefinitionUserData.Data> _Datas { get; set; } = [];

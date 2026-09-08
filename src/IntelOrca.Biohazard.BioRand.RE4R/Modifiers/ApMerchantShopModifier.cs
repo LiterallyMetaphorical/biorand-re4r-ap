@@ -83,6 +83,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
 
             logger.Push("AP merchant shop");
             StripExcludedItems(shop, config, logger);
+            StripExtraContentConversions(fileRepository, config, logger);
             var captionRng = randomizer.GetRng("modifier/apmerchantcaption");
             var rowCaptionMsgIds = MintRows(fileRepository, config, captionRng, logger);
             BakeCheckText(fileRepository, config, logger);
@@ -183,6 +184,38 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             {
                 logger.LogLine($"Removed {removedRewards} spinel reward(s) offering pool items");
             }
+        }
+
+        // [Bonus Weapons] Close the Extra Content ENTITLEMENT route for
+        // scattered bonus guns. The shop-side gates above hide the rows, but
+        // the conversion table is what turns a profile unlock into ExShop
+        // availability at all (Handcannon and Chicago Sweeper stood
+        // purchasable at 50,000 through three shop-side fixes before this
+        // was root-caused, 2026-08-17; layout finally read 2026-08-28).
+        // With the row gone, the record unlock the mod sets under
+        // bonus_weapons consent is pure possession protection. Only rows
+        // the pool actually holds are touched, so unscattered seeds keep
+        // their vanilla Extra Content shop.
+        private static void StripExtraContentConversions(
+            FileRepository fileRepository,
+            ApMerchantShopConfiguration config,
+            RandomizerLogger logger)
+        {
+            if (config.ExcludedItemIds.Count == 0)
+                return;
+
+            fileRepository.ModifyUserFile<chainsaw.ExShopIDConvertUserData>(
+                "natives/stm/_chainsaw/appsystem/ui/userdata/exshopidconvertuserdata.user.2",
+                root =>
+                {
+                    var removedConversions = root._ItemIds.RemoveAll(
+                        x => config.ExcludedItemIds.Contains(x.ItemId));
+                    if (removedConversions > 0)
+                    {
+                        logger.LogLine($"Removed {removedConversions} Extra Content weapon conversion(s) for scattered bonus guns");
+                    }
+                    return root;
+                });
         }
 
         /// <summary>
