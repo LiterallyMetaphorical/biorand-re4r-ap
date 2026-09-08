@@ -88,9 +88,20 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                 }
             }
 
-            if (apModeEnabled)
+            // Both of these name specific drops in LEON's scenes, so they can
+            // only run while his campaign is the one being built. Under Ada
+            // the relocation threw on its first guid, because a Leon drop is
+            // not in any of her area scenes (2026-09-07, first Separate Ways
+            // patch attempt).
+            var leonCampaign = randomizer.Campaign == Campaign.Leon;
+
+            if (apModeEnabled && leonCampaign)
             {
                 RelocateRevisitDrops(areaService, logger);
+            }
+
+            if (apModeEnabled)
+            {
                 var apPlacements = BuildApPlacements(randomizer, itemService, logger);
                 MergePlacements(result, apPlacements);
                 MergePlacements(modelResult, apPlacements);
@@ -108,7 +119,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                 }
             }
 
-            if (apModeEnabled)
+            if (apModeEnabled && leonCampaign)
             {
                 CanonicalizeDifficultyVariantDrops(areaService, itemService, logger);
             }
