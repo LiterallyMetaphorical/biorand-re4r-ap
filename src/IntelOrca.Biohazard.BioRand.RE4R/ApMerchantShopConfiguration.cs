@@ -37,18 +37,31 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
         public IReadOnlyList<ApMerchantShopSlot> Slots { get; }
         public IReadOnlyList<ApMerchantStaple> Staples { get; }
 
+        /// <summary>
+        /// The CampaignManager.Difficulty this room is played on: 10 assisted,
+        /// 20 standard, 30 hardcore, 40 professional. A row carries ONE stock
+        /// setting and the game matches its difficulty against the one being
+        /// played, so a shelf written for the wrong difficulty holds a single
+        /// unit of everything (live 2026-09-06: the same save stocked on
+        /// standard and did not on assisted). Defaults to standard, which is
+        /// what every build before this one assumed.
+        /// </summary>
+        public int Difficulty { get; }
+
         private ApMerchantShopConfiguration(
             IReadOnlySet<int> excludedItemIds,
             IReadOnlyDictionary<string, int> tierPrices,
             IReadOnlyList<ApMerchantShopRow> rows,
             IReadOnlyList<ApMerchantShopSlot> slots,
-            IReadOnlyList<ApMerchantStaple> staples)
+            IReadOnlyList<ApMerchantStaple> staples,
+            int difficulty)
         {
             ExcludedItemIds = excludedItemIds;
             TierPrices = tierPrices;
             Rows = rows;
             Slots = slots;
             Staples = staples;
+            Difficulty = difficulty;
         }
 
         public static ApMerchantShopConfiguration? FromJson(JsonElement root)
@@ -125,7 +138,22 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
             }
 
             Validate(excluded, tierPrices, rows, slots, staples);
-            return new ApMerchantShopConfiguration(excluded, tierPrices, rows, slots, staples);
+            // 10 assisted, 20 standard, 30 hardcore, 40 professional. An
+            // older manifest carries no difficulty and reads as standard,
+            // which is what every build before this one wrote regardless.
+            var difficulty = 20;
+            if (element.TryGetProperty("difficulty", out var difficultyElement))
+            {
+                if (difficultyElement.ValueKind != JsonValueKind.Number
+                    || !difficultyElement.TryGetInt32(out difficulty)
+                    || (difficulty != 10 && difficulty != 20 && difficulty != 30 && difficulty != 40))
+                {
+                    throw new RandomizerUserException(
+                        "'difficulty' must be 10, 20, 30 or 40 (assisted, standard, hardcore, professional).");
+                }
+            }
+
+            return new ApMerchantShopConfiguration(excluded, tierPrices, rows, slots, staples, difficulty);
         }
 
         private static ApMerchantStaple ParseStaple(JsonElement element)

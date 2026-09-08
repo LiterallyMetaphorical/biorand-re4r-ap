@@ -593,6 +593,23 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
         // Any other pooled gun's conversion goes with them as before.
         private static readonly int[] ExtraContentWeaponItemIds = { 275157056, 275638656, 276445056 };
 
+        // A price or stock setting applies to ONE CampaignManager.Difficulty,
+        // so anything written for a single bucket is missing wherever the
+        // player actually is.
+        private static readonly int[] AllDifficulties = [10, 20, 30, 40];
+
+        /// <summary>
+        /// Every row the shop holds for an item. There can be more than one -
+        /// the catalog carries a Data per difficulty for some items - and the
+        /// game reads whichever matches the difficulty being played. Taking
+        /// only the first left the others untouched, which is why a shelf
+        /// written for Assisted still came out Standard at runtime (live
+        /// 2026-09-06: the manifest said 10, the patched rows still read 20).
+        /// </summary>
+        private static List<chainsaw.InGameShopItemSettingUserdata.Data> RowsFor(
+            ChainsawMerchantShop shop, int itemId) =>
+            shop.Items._Datas.Where(x => x._ItemId == itemId).ToList();
+
         private static void StripExtraContentConversions(
             FileRepository fileRepository,
             ApMerchantShopConfiguration config,
@@ -1017,7 +1034,8 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             {
                 var price = shelfRow.Price;
 
-                var row = shop.Items._Datas.FirstOrDefault(x => x._ItemId == shelfRow.ItemId);
+                var existingRows = RowsFor(shop, shelfRow.ItemId);
+                var row = existingRows.FirstOrDefault();
                 if (row == null)
                 {
                     row = new chainsaw.InGameShopItemSettingUserdata.Data()
@@ -1027,18 +1045,21 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                     shop.Items._Datas.Add(row);
                 }
 
-                row._PriceSettings =
-                [
-                    new chainsaw.gui.shop.ItemPriceSetting()
+                // Priced on every difficulty. A price setting applies to ONE
+                // of them, the same way the stock additions do, so writing a
+                // single bucket leaves the row unpriced wherever the player
+                // actually is.
+                row._PriceSettings = AllDifficulties
+                    .Select(difficulty => new chainsaw.gui.shop.ItemPriceSetting()
                     {
-                        _Difficulty = 20,
+                        _Difficulty = difficulty,
                         _Price = new chainsaw.gui.shop.ItemPrice()
                         {
                             _PurchasePrice = price,
                             _SellingPrice = 0,
                         }
-                    }
-                ];
+                    })
+                    .ToList();
 
                 // Every row unlocks at the first chapter and never expires,
                 // following MerchantShopModifier's proven "no condition at
@@ -1056,10 +1077,20 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                 // table (AddStockAdditions below), never by this field. With
                 // no addition the row never reaches the shelf at all - the
                 // live 2026-08-14 empty-shelf test.
-                row._StockSetting._Difficulty = 20;
-                row._StockSetting._EnableStockSetting = true;
-                row._StockSetting._EnableSelectCount = false;
-                row._StockSetting._MaxStock = 1;
+                // Stock rules go on EVERY row the shop holds for this item,
+                // each keeping its own difficulty, because the game reads the
+                // one matching the difficulty being played. A row we minted
+                // ourselves has none, so it takes the room's.
+                foreach (var stockRow in RowsFor(shop, shelfRow.ItemId))
+                {
+                    if (!existingRows.Contains(stockRow))
+                    {
+                        stockRow._StockSetting._Difficulty = config.Difficulty;
+                    }
+                    stockRow._StockSetting._EnableStockSetting = true;
+                    stockRow._StockSetting._EnableSelectCount = false;
+                    stockRow._StockSetting._MaxStock = 1;
+                }
                 row._StockSetting._DefaultStock = 0;
 
                 row._SaleSetting._Settings.Clear();
@@ -1114,7 +1145,6 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             // Every chapter waypoint restocks, so a run-long supply is
             // PerChapter x this. Vanilla's waypoint flags run 0..15.
             const int restockWaypoints = 16;
-            int[] allDifficulties = [10, 20, 30, 40];
             const int ConsumableCategory = 3;
             var category = shop.Categories._Settings.FirstOrDefault(x => x._Category == ConsumableCategory);
             var nextPriority = category == null || category._Datas.Count == 0
@@ -1124,9 +1154,11 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             var minted = 0;
             var kept = 0;
             var priced = 0;
+            var rowsSeen = 0;
             foreach (var staple in config.Staples)
             {
-                var row = shop.Items._Datas.FirstOrDefault(x => x._ItemId == staple.ItemId);
+                var existingStapleRows = RowsFor(shop, staple.ItemId);
+                var row = existingStapleRows.FirstOrDefault();
                 if (row == null)
                 {
                     row = new chainsaw.InGameShopItemSettingUserdata.Data()
@@ -1134,18 +1166,17 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                         _ItemId = staple.ItemId,
                     };
                     shop.Items._Datas.Add(row);
-                    row._PriceSettings =
-                    [
-                        new chainsaw.gui.shop.ItemPriceSetting()
+                    row._PriceSettings = AllDifficulties
+                        .Select(difficulty => new chainsaw.gui.shop.ItemPriceSetting()
                         {
-                            _Difficulty = 20,
+                            _Difficulty = difficulty,
                             _Price = new chainsaw.gui.shop.ItemPrice()
                             {
                                 _PurchasePrice = staple.Price,
                                 _SellingPrice = 0,
                             }
-                        }
-                    ];
+                        })
+                        .ToList();
                     row._UnlockSetting._UnlockCondition = 0;
                     row._UnlockSetting._SpCondition = 0;
                     row._UnlockSetting._UnlockTiming = 0;
@@ -1172,7 +1203,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                             [
                                 new chainsaw.gui.shop.ItemPriceSetting()
                                 {
-                                    _Difficulty = 20,
+                                    _Difficulty = config.Difficulty,
                                     _Price = new chainsaw.gui.shop.ItemPrice()
                                     {
                                         _PurchasePrice = staple.Price,
@@ -1208,10 +1239,22 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                 // Stock has to be enabled and the ceiling has to clear a whole
                 // run's additions, or the later ones are quietly clamped away.
                 var ceiling = staple.PerChapter * restockWaypoints;
-                row._StockSetting._Difficulty = 20;
-                row._StockSetting._EnableStockSetting = true;
-                row._StockSetting._EnableSelectCount = true;
-                row._StockSetting._MaxStock = Math.Max(row._StockSetting._MaxStock, ceiling);
+                // Same rule as the check rows: every Data for this item gets
+                // the stock rule, each keeping the difficulty it already
+                // carries, and a row we minted takes the room's.
+                var stapleRows = RowsFor(shop, staple.ItemId);
+                rowsSeen += stapleRows.Count;
+                foreach (var stockRow in stapleRows)
+                {
+                    if (!existingStapleRows.Contains(stockRow))
+                    {
+                        stockRow._StockSetting._Difficulty = config.Difficulty;
+                    }
+                    stockRow._StockSetting._EnableStockSetting = true;
+                    stockRow._StockSetting._EnableSelectCount = true;
+                    stockRow._StockSetting._MaxStock =
+                        Math.Max(stockRow._StockSetting._MaxStock, ceiling);
+                }
 
                 if (category != null && !category._Datas.Any(x => x._ItemId == staple.ItemId))
                 {
@@ -1236,7 +1279,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                         shop.StockAdditions._Settings.Add(flagSetting);
                     }
 
-                    foreach (var difficulty in allDifficulties)
+                    foreach (var difficulty in AllDifficulties)
                     {
                         var setting = flagSetting._Settings.FirstOrDefault(x => x._Difficulty == difficulty);
                         if (setting == null)
@@ -1272,7 +1315,9 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                 + $"{minted} new row(s), {kept} existing row(s) reused, "
                 + $"{priced} of those were sell-only and are now purchasable");
             logger.LogLine(
-                "Staples: " + string.Join(", ", config.Staples.Select(x => $"{x.Name} x{x.PerChapter}/chapter")));
+                "Staples: " + string.Join(", ", config.Staples.Select(x => $"{x.Name} x{x.PerChapter}/chapter"))
+                + $"; {rowsSeen} catalog row(s) across them, stock written for difficulty "
+                + $"{config.Difficulty} on rows we minted and left as authored on the rest");
         }
 
         private static void AddStockAdditions(
@@ -1310,7 +1355,6 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
             // a Setting applies to ONE CampaignManager.Difficulty, so the old
             // first-bucket-only write starved every difficulty but whichever
             // happened to sit first.
-            int[] allDifficulties = [10, 20, 30, 40];
             var added = 0;
             foreach (var shelfRow in config.Rows)
             {
@@ -1326,7 +1370,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                     shop.StockAdditions._Settings.Add(flagSetting);
                 }
 
-                foreach (var difficulty in allDifficulties)
+                foreach (var difficulty in AllDifficulties)
                 {
                     var setting = flagSetting._Settings.FirstOrDefault(x => x._Difficulty == difficulty);
                     if (setting == null)
