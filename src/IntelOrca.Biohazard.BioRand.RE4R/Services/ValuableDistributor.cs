@@ -381,7 +381,19 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Services
                     SetDiscovery(dItem, GuardApExcluded(dItem.Definition, dGroup.Key));
                 }
             }
-            var arsenalIds = randomizer.ApManifestConfiguration.StartingWeaponIds;
+            // [Starting Arsenal] The ATTACHMENTS belong here too, and leaving
+            // them out was a real bug: this list was weapons-only, so a rolled
+            // starting Scope fell through to the guard below, which bounced it
+            // to the Item bucket because a scattered Scope is pool gear. The
+            // generator granted it, the manifest carried it, the distributor
+            // logged "Scope (Item)" instead of "Scope (Start)", and
+            // InventoryModifier - which asks for Start - never saw it. Result:
+            // a scope-fit rifle opening the case with no scope, which is
+            // exactly the promise the scope guarantee exists to keep
+            // (Cam, 2026-09-01, first live patch).
+            var arsenalIds = randomizer.ApManifestConfiguration.StartingWeaponIds
+                .Concat(randomizer.ApManifestConfiguration.StartingAttachmentIds ?? [])
+                .ToHashSet();
             foreach (var dItem in startingItems)
             {
                 if (arsenalIds.Contains(dItem.Definition.Id))
