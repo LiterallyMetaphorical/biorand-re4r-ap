@@ -46,27 +46,29 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Modifiers
                     // Position in the save table, and the FindBestArea stage
                     // lookup, so desk and document move together.
                     //
-                    // CORRECTION, live 2026-08-21: there is no desk. This
-                    // places the READABLE only - GimmickTemplate.Get pulls one
-                    // GameObject carrying a chainsaw.GmReadFile and nothing
-                    // else. The desk it used to sit on is vanilla scenery, the
-                    // chapter 1 typewriter save point, and the original
-                    // coordinates were chosen to land the note on top of it.
+                    // The note is the READABLE only - GimmickTemplate.Get
+                    // pulls one GameObject carrying a chainsaw.GmReadFile and
+                    // nothing else. At its original cabin spot it only LOOKED
+                    // furnished because the coordinates landed it on the
+                    // vanilla chapter 1 typewriter desk; the move left it
+                    // floating, and the interim fix stood it upright like a
+                    // held-out page (live 2026-08-21, never verified).
                     //
-                    // So at the new spot it had no furniture, and Y was floor
-                    // height, which put an interact prompt in the dirt that
-                    // every player would walk past.
-                    //
-                    // Standing it up instead: Y is raised about a metre to
-                    // waist height, and Pitch tips it from lying flat to
-                    // upright so the broad face reads as a page held out
-                    // rather than a note dropped on the ground.
+                    // Now it lies flat again, on furniture of our own:
+                    // ApTypewriterModifier places a save desk at this same
+                    // spot (Cam, 2026-08-24 - QoL typewriters exist in every
+                    // AP mode). Y here is the desk-surface guess above that
+                    // placement's floor Y; tune both live with the Gimmick
+                    // Nudger and rebake the pair together.
+                    // Rotation dial-in live 2026-08-24: same triple as the
+                    // typewriter so both sit parallel on the chest lid.
                     Stage = 40501,
-                    X = -255.909f,
-                    Y = 6.220f,
-                    Z = 32.103f,
-                    Yaw = 45,
-                    Pitch = 90,
+                    X = -258.000f,
+                    Y = 6.350f,
+                    Z = 32.800f,
+                    Yaw = 105,
+                    Pitch = 26.7f,
+                    Roll = -3.2f,
                     Content =
                         $"""
                         <COLOR FFFF00>Resident Evil 4 - Archipelago</COLOR>

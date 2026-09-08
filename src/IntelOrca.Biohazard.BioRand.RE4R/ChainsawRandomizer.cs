@@ -198,6 +198,10 @@ namespace IntelOrca.Biohazard.BioRand.RE4R
                 new EventModifier(),
                 new CampaignModifier(),
                 new FileModifier(),
+                // The AP save desks (welcome-note desk at spawn, future QoL
+                // typewriters). Directly behind FileModifier because the
+                // spawn desk and the welcome document are one composition.
+                new ApTypewriterModifier(),
                 new GimmickPlaceModifier(),
                 new GimmickModifier(),
                 new DropItemPlaceModifier(),
