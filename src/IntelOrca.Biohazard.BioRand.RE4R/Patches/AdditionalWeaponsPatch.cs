@@ -20,9 +20,6 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
 
         public void Apply()
         {
-            // Player-visible option (extra weapon defs randomized items may use); default ON preserves the
-            // long-standing always-applied behavior. Part of the 2026-07-29
-            // sweep giving every built-in patch a switch (AP_MODE_PATCHES_AUDIT.md).
             if (!context.ExportingMod && !context.GetConfigOption("additional-weapons", true))
                 return;
 
@@ -71,6 +68,13 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
             var info = _baseStats.Weapons.First(x => (string)x["name"] == name);
             var wpid = (int)info["id"];
             var itemId = (int)info["itemid"];
+
+            // A campaign patch also loads in Mercenaries. Keep its motion and shell overrides
+            // on a separate prefab referenced only by the campaign weapon catalog.
+            var sourcePrefab = $"natives/stm/_mercenaries/appsystem/prefab/weapon/wp{wpid:0000}_mc.pfb.17";
+            var campaignPrefab = $"_chainsaw/appsystem/prefab/weapon/wp{wpid:0000}_biorand.pfb";
+            var campaignPrefabFile = $"natives/stm/{campaignPrefab}.17";
+            context.SetFile(campaignPrefabFile, context.GetFileOrFail(sourcePrefab));
 
             CreateBulletAttackHit(campaign);
             UpdateBulletHitUserData();
@@ -287,7 +291,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
                         if (dataTable.Any(x => x.Get<int>("_WeaponID") == wpid))
                             return root;
 
-                        return root.Set("_DataTable", dataTable.Add(sourceNode));
+                        return root.Set("_DataTable", dataTable.Add(sourceNode.Set("_Prefab.Path", campaignPrefab)));
                     });
                 }
 
@@ -319,7 +323,7 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
                     if (wpid != 6100 && wpid != 6102)
                         return;
 
-                    context.ModifyPfbFile($"natives/stm/_mercenaries/appsystem/prefab/weapon/wp{wpid:0000}_mc.pfb.17", scene =>
+                    context.ModifyPfbFile(campaignPrefabFile, scene =>
                     {
                         var gameObject = scene.Children.OfType<RszGameObject>().FirstOrDefault();
                         if (gameObject == null)
@@ -1219,10 +1223,9 @@ namespace IntelOrca.Biohazard.BioRand.RE4R.Patches
 
                 void UpdateWeaponPfbShellGenerator()
                 {
-                    var weaponPfbPath = $"natives/stm/_mercenaries/appsystem/prefab/weapon/wp{wpid:0000}_mc.pfb.17";
                     var shellGeneratorPath = $"_chainsaw/appsystem/Shell/bullet/wp{wpid:0000}/wp{wpid:0000}shellgeneratoruserdata.user";
 
-                    context.ModifyPfbFile(weaponPfbPath, scene =>
+                    context.ModifyPfbFile(campaignPrefabFile, scene =>
                     {
                         var gameObject = scene.Children.OfType<RszGameObject>().FirstOrDefault();
                         if (gameObject == null)
